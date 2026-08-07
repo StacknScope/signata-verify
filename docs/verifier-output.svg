@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 288" width="860" height="288" role="img" aria-labelledby="t d">
+  <title id="t">The verifier run against the three sample logs</title>
+  <desc id="d">Three terminal commands. The intact sample reports the chain intact with 10 entries verified and exits 0. The tampered sample reports the chain broken at entry 5 and exits 1. The truncated sample reports entries missing between 3 and 8 and exits 1.</desc>
+
+  <rect width="860" height="288" rx="10" fill="#04122A" stroke="#14294A"/>
+
+  <!-- intact -->
+  <text x="30" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+    <tspan fill="#6A82A6">$ </tspan><tspan fill="#EAF0FA">python3 verify-signata-log.py samples/intact.jsonl</tspan>
+  </text>
+  <text x="30" y="72" fill="#4FD1C5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Chain intact: 10 entries verified (1-10)</text>
+  <text x="30" y="92" fill="#6A82A6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Note: the newest entry is not covered by any later link, so an edit to it is not detectable here.</text>
+  <text x="830" y="72" fill="#4FD1C5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" text-anchor="end" opacity="0.75">exit 0</text>
+
+  <!-- tampered -->
+  <text x="30" y="144" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+    <tspan fill="#6A82A6">$ </tspan><tspan fill="#EAF0FA">python3 verify-signata-log.py samples/tampered.jsonl</tspan>
+  </text>
+  <text x="30" y="168" fill="#F0A030" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Chain broken at entry 5: does not follow from entry 4</text>
+  <text x="830" y="168" fill="#F0A030" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" text-anchor="end" opacity="0.75">exit 1</text>
+
+  <!-- truncated -->
+  <text x="30" y="220" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">
+    <tspan fill="#6A82A6">$ </tspan><tspan fill="#EAF0FA">python3 verify-signata-log.py samples/truncated.jsonl</tspan>
+  </text>
+  <text x="30" y="244" fill="#F0A030" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Entries missing between 3 and 8</text>
+  <text x="830" y="244" fill="#F0A030" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" text-anchor="end" opacity="0.75">exit 1</text>
+</svg>

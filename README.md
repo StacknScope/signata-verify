@@ -10,6 +10,10 @@ This repository is how you check that claim without taking our word for it.
 
 The verifier here never loads a line of Signata's code. It reads a log file, does arithmetic, and tells you whether the numbers agree. It's a bit over a hundred lines, so you can read the whole thing in a couple of minutes, and if you'd rather not trust our Python either, the [format specification](docs/event-log-format.md) has everything you need to write your own.
 
+![The verifier run against three sample logs: one intact, one edited, one with entries deleted](docs/verifier-output.svg)
+
+Those are the three sample logs in this repository, checked by the verifier in this repository. You can reproduce all of it in about a minute.
+
 ---
 
 ## What you need
@@ -135,6 +139,8 @@ Same 64 characters. That's the entire mechanism.
 ### Why the break is reported at entry 5, not entry 4
 
 This trips people up, and it's worth understanding, because the number the verifier prints is not quite the number of the entry that was edited.
+
+![Entry 4 is edited, but its own prev field still matches entry 3. Entry 5 stores the hash of the original entry 4, so the mismatch surfaces at entry 5](docs/chain-break.svg)
 
 The edit in `tampered.jsonl` is to entry 4. But nothing inside entry 4 describes entry 4 — its own `prev` field is a fingerprint of entry *3*, and that's still perfectly correct. The line that notices is entry **5**, which carries a fingerprint of what entry 4 used to be. Recompute the fingerprint of entry 4 as it now stands, and it doesn't match what entry 5 remembers.
 
