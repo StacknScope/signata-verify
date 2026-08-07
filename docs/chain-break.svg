@@ -101,6 +101,6 @@
 
   <!-- ============ caption ============ -->
   <line x1="25" y1="452" x2="835" y2="452" stroke="#0D1E3A"/>
-  <text x="25" y="478" fill="#9FB2CE" font-family="system-ui, -apple-system, sans-serif" font-size="13">Entry 4's own <tspan font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#EAF0FA">prev</tspan> still checks out — it describes entry 3, which nobody touched.</text>
+  <text x="25" y="478" fill="#9FB2CE" font-family="system-ui, -apple-system, sans-serif" font-size="13">Entry 4's own <tspan font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#EAF0FA">prev</tspan> still checks out. It describes entry 3, which nobody touched.</text>
   <text x="25" y="500" fill="#9FB2CE" font-family="system-ui, -apple-system, sans-serif" font-size="13">Entry 5 is where the disagreement surfaces, so entry 5 is the number the verifier prints.</text>
 </svg>

@@ -2,7 +2,7 @@
 
 The published format specification and standalone verifier for [Signata](https://signata.app)'s tamper-evident event log.
 
-Signata records what physically happened to a Mac while nobody was watching — wake, sleep, screen lock, USB devices, mounted volumes — and hash-links every entry to the one before it, so editing or deleting history is detectable.
+Signata records what physically happened to a Mac while nobody was watching: wake, sleep, screen lock, USB devices, mounted volumes. Every entry is hash-linked to the one before it, so editing or deleting history is detectable.
 
 This repository is how you check that claim without taking our word for it.
 
@@ -18,7 +18,7 @@ Those are the three sample logs in this repository, checked by the verifier in t
 
 ## What you need
 
-Python 3.6 or newer. Nothing else — no `pip install`, no dependencies, no network access.
+Python 3.6 or newer. Nothing else: no `pip install`, no dependencies, no network access.
 
 Recent versions of macOS don't include Python out of the box. To find out where you stand:
 
@@ -89,40 +89,40 @@ All three are versions of the same night. A laptop is locked at 23:14 and goes t
 |---|---|---|
 | 1 | 23:14:07 | Screen locked |
 | 2 | 23:14:52 | System will sleep |
-| 3 | **02:41:18** | **System woke from sleep** — lid opened |
+| 3 | **02:41:18** | **System woke from sleep** (lid opened) |
 | 4 | **02:41:44** | **USB attached: USB Mass Storage Device** |
 | 5 | **02:41:51** | **Volume mounted: /Volumes/NO NAME** |
 | 6 | **02:44:33** | **Volume unmounted: /Volumes/NO NAME** |
 | 7 | **02:44:39** | **USB detached: USB Mass Storage Device** |
 | 8 | 02:45:02 | System will sleep |
-| 9 | 07:31:15 | System woke from sleep — lid opened |
+| 9 | 07:31:15 | System woke from sleep (lid opened) |
 | 10 | 07:31:22 | Screen unlocked |
 
 Entries 3 through 7 are the part somebody would want gone. So the two broken samples are the two obvious ways to try:
 
-- **`tampered.jsonl`** rewrites entry 4 to say `USB attached: Apple Keyboard` instead. The timeline still reads plausibly — someone plugged in a keyboard at 2:41am. Everything else in the file, including every hash, is byte-for-byte identical to `intact.jsonl`.
+- **`tampered.jsonl`** rewrites entry 4 to say `USB attached: Apple Keyboard` instead. The timeline still reads plausibly: someone plugged in a keyboard at 2:41am. Everything else in the file, including every hash, is byte-for-byte identical to `intact.jsonl`.
 - **`truncated.jsonl`** takes the blunter approach and deletes entries 4 through 7 outright.
 
 Both fail. The rest of this README explains why.
 
-**These are synthetic files.** The machine name, user name, network, UUIDs and timestamps were all made up for this repository. Nothing here came from a real log — samples that had been curated by the vendor wouldn't teach you anything.
+**These are synthetic files.** The machine name, user name, network, UUIDs and timestamps were all made up for this repository. Nothing here came from a real log, because samples curated by the vendor wouldn't teach you anything.
 
 ---
 
 ## How the chain works
 
-A SHA-256 hash is a fingerprint of a piece of text. Feed it a line of the log and you get back 64 characters. The useful properties: the same text always produces the same fingerprint, and changing anything at all — one character, one space — produces a completely different one. You can't work backwards from a fingerprint to the text, and you can't find a different line that yields the same fingerprint.
+A SHA-256 hash is a fingerprint of a piece of text. Feed it a line of the log and you get back 64 characters. The useful properties: the same text always produces the same fingerprint, and changing anything at all, even one character or one space, produces a completely different one. You can't work backwards from a fingerprint to the text, and you can't find a different line that yields the same fingerprint.
 
 Every entry in a Signata log carries two extra fields:
 
-- **`seq`** — its position, counting up by exactly one
-- **`prev`** — the fingerprint of the entire line before it
+- **`seq`**: its position, counting up by exactly one
+- **`prev`**: the fingerprint of the entire line before it
 
 Which means each line vouches for its predecessor. Line 5 contains the fingerprint of line 4; line 4 contains the fingerprint of line 3, all the way back to the first entry, which points at a genesis value of sixty-four zeros.
 
 Verification just walks the file and recomputes. For each line, hash it and check that the next line's `prev` matches. If every link matches, nothing in the file has changed since it was written.
 
-Try it by hand — this prints the fingerprint of the first line of the intact log:
+Try it by hand. This prints the fingerprint of the first line of the intact log:
 
 ```bash
 head -1 samples/intact.jsonl | tr -d '\n' | shasum -a 256
@@ -142,7 +142,7 @@ This trips people up, and it's worth understanding, because the number the verif
 
 ![Entry 4 is edited, but its own prev field still matches entry 3. Entry 5 stores the hash of the original entry 4, so the mismatch surfaces at entry 5](docs/chain-break.svg)
 
-The edit in `tampered.jsonl` is to entry 4. But nothing inside entry 4 describes entry 4 — its own `prev` field is a fingerprint of entry *3*, and that's still perfectly correct. The line that notices is entry **5**, which carries a fingerprint of what entry 4 used to be. Recompute the fingerprint of entry 4 as it now stands, and it doesn't match what entry 5 remembers.
+The edit in `tampered.jsonl` is to entry 4. But nothing inside entry 4 describes entry 4. Its own `prev` field is a fingerprint of entry *3*, and that's still perfectly correct. The line that notices is entry **5**, which carries a fingerprint of what entry 4 used to be. Recompute the fingerprint of entry 4 as it now stands, and it doesn't match what entry 5 remembers.
 
 So when you see `Chain broken at entry 5`, read it as: *entry 5 disagrees with entry 4, and one of the two has been altered.* The damage is at the boundary. Look at both.
 
@@ -150,7 +150,7 @@ So when you see `Chain broken at entry 5`, read it as: *entry 5 disagrees with e
 
 The verifier hashes each line exactly as it is stored on disk, rather than parsing the JSON and re-encoding it.
 
-That sounds like a detail, but it's the decision that makes this repository possible at all. If verification depended on re-encoding, an independent implementation would have to reproduce Swift's JSON output byte for byte — the same key ordering, the same date format, the same spacing. Any tiny disagreement between the two encoders would look exactly like tampering, and you'd have no way to tell a real alteration from a formatting quirk.
+That sounds like a detail, but it's the decision that makes this repository possible at all. If verification depended on re-encoding, an independent implementation would have to reproduce Swift's JSON output byte for byte: the same key ordering, the same date format, the same spacing. Any tiny disagreement between the two encoders would look exactly like tampering, and you'd have no way to tell a real alteration from a formatting quirk.
 
 Hashing stored bytes removes that problem completely. A chain written with different spacing or different key ordering still verifies, as long as each `prev` matches the bytes that are actually there. Signata's own test suite pins this with a fixture written by this Python tool and verified by the app's Swift implementation, in both directions.
 
@@ -162,7 +162,7 @@ Hashing stored bytes removes that problem completely. A chain written with diffe
 
 Open the timeline window, click **Export**, and choose **Verifiable log (.jsonl)**. Save it somewhere you can find it, like your Desktop.
 
-That export is a verbatim byte-for-byte copy of the log, never a re-encoding and never filtered by whatever you happen to be looking at on screen. It has to be — a filtered subset would have gaps in `seq`, and the verifier would correctly report those as missing entries.
+That export is a verbatim byte-for-byte copy of the log, never a re-encoding and never filtered by whatever you happen to be looking at on screen. It has to be, because a filtered subset would have gaps in `seq`, and the verifier would correctly report those as missing entries.
 
 Then point the verifier at it:
 
@@ -182,7 +182,7 @@ Unsandboxed builds keep it at `~/Library/Application Support/Signata/` instead.
 
 ### Someone handed you a log
 
-Same command, any path. This is the case the repository is really for — you've been given a file and an assertion about it, and you'd like to check the assertion.
+Same command, any path. This is the case the repository is really for. You've been given a file and an assertion about it, and you'd like to check the assertion.
 
 ```bash
 python3 verify-signata-log.py /path/to/whatever-you-were-given.jsonl
@@ -200,7 +200,7 @@ Worth being precise about what a clean result means here: it tells you the file 
 | ✅ `Chain not started: N entries predate tamper-evident logging` | `0` | An old log, written before chaining existed. Valid history, but unprotected. |
 | ✅ `No events` | `0` | The file is empty or blank. |
 | ❌ `Chain broken at entry N: does not follow from entry N-1` | `1` | Entry N-1's contents changed after entry N was written. |
-| ❌ `Chain broken at entry N: first chained entry does not start from genesis` | `1` | The chain doesn't begin at the beginning — entries were removed from the front. |
+| ❌ `Chain broken at entry N: first chained entry does not start from genesis` | `1` | The chain doesn't begin at the beginning; entries were removed from the front. |
 | ❌ `Chain broken at entry N: unchained entry after the chain started` | `1` | A line with no `seq`/`prev` turned up mid-chain. Something was inserted. |
 | ❌ `Entries missing between N and M` | `1` | `seq` skips. Entries were deleted from the middle. |
 | ⚠️ `Could not read log: ...` | `2` | Wrong path, or the file isn't readable. Not a verdict about integrity. |
@@ -225,9 +225,9 @@ So a verifier accepts unchained entries *before* the chain begins and rejects th
 
 Every integrity mechanism has edges. Here are this one's, stated plainly rather than buried.
 
-**Edits to the newest entry are not detectable.** The chain protects an entry by way of the entry that follows it — so the most recent line, which nothing points to yet, is unprotected. The verifier says so in its own output every time it succeeds. Closing this gap needs a signed or off-machine-published chain head. Both are planned. Neither has shipped.
+**Edits to the newest entry are not detectable.** The chain protects an entry by way of the entry that follows it, so the most recent line, which nothing points to yet, is unprotected. The verifier says so in its own output every time it succeeds. Closing this gap needs a signed or off-machine-published chain head. Both are planned. Neither has shipped.
 
-**A wholesale rebuild is not detectable.** Someone who understands this format can delete the log and construct a fresh, internally consistent chain from nothing. Catching that requires an anchor outside the attacker's reach — a published chain head, or a signature from hardware they can't extract keys from. On-device hashing alone can't do it.
+**A wholesale rebuild is not detectable.** Someone who understands this format can delete the log and construct a fresh, internally consistent chain from nothing. Catching that requires an anchor outside the attacker's reach: a published chain head, or a signature from hardware they can't extract keys from. On-device hashing alone can't do it.
 
 **Nothing survives losing the disk.** If the drive leaves the machine, no artifact stored on that drive helps you.
 
@@ -241,9 +241,9 @@ What the chain does buy you is real, and worth being accurate about: casual edit
 
 Please do. A second implementation is worth more to you than our first one.
 
-[`docs/event-log-format.md`](docs/event-log-format.md) specifies the format completely — every field, the exact chaining rule, and the verification algorithm in pseudocode. It's short. The whole thing fits on two screens.
+[`docs/event-log-format.md`](docs/event-log-format.md) specifies the format completely: every field, the exact chaining rule, and the verification algorithm in pseudocode. It's short. The whole thing fits on two screens.
 
-If you build one and it disagrees with this tool on any input, that's a bug worth hearing about — [open an issue](https://github.com/StacknScope/signata-verify/issues) with the log that produced the disagreement. Either our verifier is wrong or the specification is unclear, and both are our problem to fix.
+If you build one and it disagrees with this tool on any input, that's a bug worth hearing about. [Open an issue](https://github.com/StacknScope/signata-verify/issues) with the log that produced the disagreement. Either our verifier is wrong or the specification is unclear, and both are our problem to fix.
 
 ---
 
@@ -255,7 +255,7 @@ If you build one and it disagrees with this tool on any input, that's a bug wort
 | [`docs/event-log-format.md`](docs/event-log-format.md) | The format specification. Canonical. |
 | [`samples/intact.jsonl`](samples/intact.jsonl) | A clean ten-entry log. |
 | [`samples/tampered.jsonl`](samples/tampered.jsonl) | The same log with entry 4 edited. |
-| [`samples/truncated.jsonl`](samples/truncated.jsonl) | The same log with entries 4–7 deleted. |
+| [`samples/truncated.jsonl`](samples/truncated.jsonl) | The same log with entries 4 to 7 deleted. |
 
 Every push runs the verifier against all three samples and checks it produces the exact output printed above, so this README can't quietly drift out of step with the tool.
 
@@ -265,6 +265,6 @@ Every push runs the verifier against all three samples and checks it produces th
 
 MIT. See [LICENSE](LICENSE).
 
-The verifier and specification are deliberately permissive. Copy them, fork them, ship your own version — the point of publishing them is that the tamper-evidence claim shouldn't rest on trusting us, and that only works if you're free to build the alternative.
+The verifier and specification are deliberately permissive. Copy them, fork them, ship your own version. The point of publishing them is that the tamper-evidence claim shouldn't rest on trusting us, and that only works if you're free to build the alternative.
 
 Signata itself is a separate, commercial macOS app. This license covers this repository.
