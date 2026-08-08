@@ -1,6 +1,6 @@
 # signata-verify
 
-The published format specification and standalone verifier for [Signata](https://signata.app)'s tamper-evident event log.
+The published format specifications and standalone verifiers for [Signata](https://signata.app)'s tamper-evident event log and its offline licenses.
 
 Signata records what physically happened to a Mac while nobody was watching: wake, sleep, screen lock, USB devices, mounted volumes. Every entry is hash-linked to the one before it, so editing or deleting history is detectable.
 
@@ -247,17 +247,47 @@ If you build one and it disagrees with this tool on any input, that's a bug wort
 
 ---
 
+## The other claim: offline activation
+
+Signata is paid software, and it activates **offline**. You paste in a license, the app checks a signature against a key compiled into the binary, and that is the whole transaction. No server is asked whether you paid — not at activation, not at launch, not ever.
+
+That is a second claim that shouldn't rest on trusting us, so it gets the same treatment as the first.
+
+```bash
+./verify-signata-license.sh ~/Downloads/signata.signatalicense
+```
+
+```
+VALID: signed by Signata
+  product:       signata-lifetime
+  licensee:      you@example.com
+  issued:        2026-08-08T12:00:00.000Z
+  updates until: 2027-08-08T12:00:00.000Z
+```
+
+Both public keys Signata will accept are published in [`docs/license-format.md`](docs/license-format.md), along with the exact envelope, the verification algorithm, and four sample licenses — one that verifies, one altered after signing, one signed for a different product, one signed by a key nobody should trust. The private key that signed the samples is published too, so you can mint your own and satisfy yourself the failures fail for the reason claimed.
+
+**This one needs OpenSSL 3** (`brew install openssl@3`). macOS ships LibreSSL, which has no Ed25519 at all. That is the one place this repository breaks its own no-dependencies rule, and [the specification explains why](docs/license-format.md#with-the-script-here) rather than hiding it.
+
+Worth stating plainly, since it cuts against our own interests: there is no device binding, no activation count, and no online check. A license is shareable in exactly the way a paper key is. That is the cost of the offline guarantee, and the benefit is that nobody's software can be switched off by a server, including by us.
+
+---
+
 ## Files here
 
 | Path | What it is |
 |---|---|
-| [`verify-signata-log.py`](verify-signata-log.py) | The verifier. Standard library only. |
-| [`docs/event-log-format.md`](docs/event-log-format.md) | The format specification. Canonical. |
+| [`verify-signata-log.py`](verify-signata-log.py) | The log verifier. Standard library only. |
+| [`docs/event-log-format.md`](docs/event-log-format.md) | The log format specification. Canonical. |
 | [`samples/intact.jsonl`](samples/intact.jsonl) | A clean ten-entry log. |
 | [`samples/tampered.jsonl`](samples/tampered.jsonl) | The same log with entry 4 edited. |
 | [`samples/truncated.jsonl`](samples/truncated.jsonl) | The same log with entries 4 to 7 deleted. |
+| [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
+| [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
+| [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |
+| [`samples/sample-key.*`](samples/) | The throwaway keypair those were signed with, both halves. |
 
-Every push runs the verifier against all three samples and checks it produces the exact output printed above, so this README can't quietly drift out of step with the tool.
+Every push runs both verifiers against all of the samples and checks they produce the exact output printed above, so this README can't quietly drift out of step with the tools.
 
 ---
 

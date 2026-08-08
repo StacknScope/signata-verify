@@ -22,3 +22,19 @@ jobs:
 
       - name: Verify the sample logs
         run: ./test-samples.sh
+
+  verify-licenses:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ubuntu-latest ships OpenSSL 3, which is what the license verifier
+      # needs. A macOS runner would fail here for exactly the reason a stock
+      # Mac does -- that constraint is documented in docs/license-format.md
+      # rather than worked around.
+      - name: Confirm OpenSSL 3 is present
+        run: openssl version | grep -q '^OpenSSL 3'
+
+      - name: Verify the sample licenses
+        run: ./test-license-samples.sh
