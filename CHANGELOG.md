@@ -15,7 +15,7 @@ number of arguments (it prints its own usage and exits `2` without ever
 opening a file — a different reason for the same code, not an inconsistency).
 Session state has never affected them and does not now.
 
-## 2026-08-09 (`35d7e3c`–`141bfb5`) — unreleased; `v1.0.0` predates both fixes below
+## 2026-08-09 (`35d7e3c`–`141bfb5`) — no tagged release yet; `v1.0.0` predates both fixes below
 
 ### Fixed — the session notes described the wrong thing, twice
 
