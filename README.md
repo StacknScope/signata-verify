@@ -145,13 +145,28 @@ python3 verify-signata-log.py samples/open-session.jsonl
 
 ```
 Chain intact: 10 entries verified (1-10)
-Note: the log ended while Signata was still running. Session C1F30B57-8E42-49A6-B0D3-5A7E62149FBC was started and never closed, so that run was terminated without the chance to record its own end -- a force quit, a crash, or a power cut. The chain itself is unaffected.
+Note: the log ended while Signata was still running. The final session was started and never closed, so that run was terminated without the chance to record its own end -- a force quit, a crash, or a power cut. The chain itself is unaffected.
 Note: the newest entry is not covered by any later link, so an edit to it is not detectable here.
 ```
 
 ✅ Exit code `0`, and that is deliberate. The chain is intact; every link matches. An open session is a finding about the recording, not about the file's integrity, and if the verifier returned `1` here then every force quit would look like tampering — which would tell you the opposite of the truth in exactly the situation where being told the truth matters.
 
 It's also an honest limit rather than a clever detection. A program that isn't executing can't record its own death. Someone who force-quits Signata and never lets it run again leaves a log ending in an open session, and that open session is all the evidence there is.
+
+Notice the note names no session. It reports on the **final** session only — the run the log actually ended on — because that is the one still-open session a reader holding this file can act on. A real log can accumulate many more of these over time: any run that stops without a graceful quit leaves one behind, and nothing later in the file ever closes it. Crashes and force quits do this in the field; in Signata's own development, so does every test run that launches and kills the app. `samples/crash-loop.jsonl` is three sessions in a row, none of them closed:
+
+```bash
+python3 verify-signata-log.py samples/crash-loop.jsonl
+```
+
+```
+Chain intact: 7 entries verified (1-7)
+Note: the log ended while Signata was still running. The final session was started and never closed, so that run was terminated without the chance to record its own end -- a force quit, a crash, or a power cut. The chain itself is unaffected.
+Note: 2 earlier runs also ended without recording an end.
+Note: the newest entry is not covered by any later link, so an edit to it is not detectable here.
+```
+
+Same headline, plus a count. Not a list of two more UUIDs nobody asked for — a real log can carry dozens of these, and burying the one finding that matters under a wall of historical identifiers would be worse than not reporting them at all.
 
 **And this is the whole of the change.** None of it altered `seq`, `prev`, or how a line is hashed, and no previously specified entry's bytes changed. A verifier written against version 1 of the specification reads `samples/open-session.jsonl` and reports `Chain intact: 10 entries verified (1-10)`, same as this one — it just doesn't name the new kinds or mention the open session. That property is checked, not asserted.
 
@@ -257,7 +272,8 @@ One further line accompanies a clean result rather than replacing it:
 
 | Output | Exit | Meaning |
 |---|---|---|
-| ⚠️ `Note: the log ended while Signata was still running...` | unchanged | A session was started and never closed. The run was cut short. [Details above](#a-log-that-ends-mid-session). |
+| ⚠️ `Note: the log ended while Signata was still running...` | unchanged | The log's final session was started and never closed. That run was cut short. [Details above](#a-log-that-ends-mid-session). |
+| ⚠️ `Note: N earlier runs also ended without recording an end.` | unchanged | Only shown alongside the note above. Earlier sessions in the same log were also never closed, but the log did not end on one of them. |
 
 Exit codes make this scriptable, so you can check a log in a pipeline without reading the output:
 
@@ -337,6 +353,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/tampered.jsonl`](samples/tampered.jsonl) | The same log with entry 4 edited. |
 | [`samples/truncated.jsonl`](samples/truncated.jsonl) | The same log with entries 4 to 7 deleted. |
 | [`samples/open-session.jsonl`](samples/open-session.jsonl) | An intact log that ends while Signata was still running. |
+| [`samples/crash-loop.jsonl`](samples/crash-loop.jsonl) | An intact log with three sessions in a row, none of them closed. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
 | [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |

@@ -35,15 +35,30 @@ def sha256_hex(line: str) -> str:
 
 
 def open_sessions(records):
-    """Session IDs that were started and never closed, oldest first.
+    """Session IDs that were started and never closed, oldest first, plus
+    whether the *last* one started is among them.
 
     Signata writes a sessionStarted when it launches and a sessionEnded when
     it quits gracefully, paired by detail.sessionID. A force quit, a panic and
     a power cut write nothing at all -- there is no code executing to write
     it -- so a session left open is the trace a run leaves when it was cut
     short.
+
+    A log can accumulate more than one of these. Every session that ends
+    without a graceful quit leaves its start unpaired, and nothing later in
+    the file ever closes it -- the next launch gets a new session ID, not the
+    old one. Crashes and force quits do this in the field; in Signata's own
+    development, so does every test run that launches and kills the app. A
+    long-lived log can carry a count of these that says nothing about its
+    integrity.
+
+    final_open answers a narrower question than "is anything open": whether
+    the run the log actually ended on -- the most recent session started --
+    is the one still unclosed. That is the one still-open session a reader
+    holding this file right now can act on; the rest are history.
     """
     still_open = []
+    latest_started = None
 
     for record in records:
         detail = record.get("detail")
@@ -54,37 +69,49 @@ def open_sessions(records):
         kind = record.get("kind")
         if kind == "sessionStarted":
             still_open.append(session_id)
+            latest_started = session_id
         elif kind == "sessionEnded" and session_id is not None:
             if session_id in still_open:
                 still_open.remove(session_id)
 
-    return still_open
+    final_open = bool(still_open) and still_open[-1] == latest_started
+    return still_open, final_open
 
 
-def describe_open_sessions(still_open):
-    """The note for a log that ends mid-session, or None if none does.
+def describe_open_sessions(still_open, final_open):
+    """The note for a log that ends mid-session, or None if it does not.
+
+    Mirrors the app's own verdict: the headline fires on the final session,
+    not on every unclosed one, and never names an identifier -- a real log
+    can carry dozens of these, and a wall of UUIDs would bury the one finding
+    that matters (the run this log actually ended on was cut short) under
+    ninety historical ones that are not news to anyone.
+
+    Earlier unclosed sessions are not discarded, just demoted: they surface
+    as a count on their own line rather than a list of who they were.
 
     Deliberately phrased as an observation about the recording rather than as
     a defect. It carries no exit code of its own: a run that was killed is
     exactly what this entry exists to make visible, and reporting it as a
     broken chain would tell the reader the opposite of the truth.
     """
-    if not still_open:
+    if not final_open:
         return None
 
-    if len(still_open) == 1:
-        named = still_open[0] or "with no recorded identifier"
-        subject = f"Session {named} was started and never closed"
-    else:
-        named = ", ".join(session or "unidentified" for session in still_open)
-        subject = f"{len(still_open)} sessions were started and never closed: {named}"
+    lines = [
+        "Note: the log ended while Signata was still running. The final "
+        "session was started and never closed, so that run was terminated "
+        "without the chance to record its own end -- a force quit, a crash, "
+        "or a power cut. The chain itself is unaffected."
+    ]
 
-    return (
-        "Note: the log ended while Signata was still running. "
-        f"{subject}, so that run was terminated without the chance to record "
-        "its own end -- a force quit, a crash, or a power cut. The chain "
-        "itself is unaffected."
-    )
+    earlier = len(still_open) - 1
+    if earlier == 1:
+        lines.append("Note: 1 earlier run also ended without recording an end.")
+    elif earlier > 1:
+        lines.append(f"Note: {earlier} earlier runs also ended without recording an end.")
+
+    return "\n".join(lines)
 
 
 def verify(lines):
@@ -144,7 +171,8 @@ def verify(lines):
     # Session pairing is reported only once the chain has verified. A broken
     # chain is the larger finding and the entries cannot be trusted to say
     # anything about sessions anyway.
-    session_note = describe_open_sessions(open_sessions(records))
+    still_open, final_open = open_sessions(records)
+    session_note = describe_open_sessions(still_open, final_open)
     if session_note:
         verdict += "\n" + session_note
 

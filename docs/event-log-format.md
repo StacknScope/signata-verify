@@ -189,6 +189,29 @@ change the exit code**, and a verifier must not report it as a break: the
 whole point of the observation is to make a force quit visible, and a force
 quit that reads as tampering tells the reader the opposite of the truth.
 
+**A log can carry more than one unclosed session, and that is not itself a
+finding.** A session's start is never revisited once the file moves on — the
+next launch gets a new `sessionID`, not the old one — so every ungraceful
+stop leaves a permanent gap behind. Crashes, force quits and power cuts do
+this in the field, and in Signata's own development so does every test run
+that launches and kills the app. A log that has been through several of those
+can carry a count of unclosed sessions with no relationship to whether
+anything is wrong with the file.
+
+A verifier should therefore report on two different things, and keep them
+visually separate:
+
+- **The headline: is the log's *final* session open?** This is the one
+  question worth a sentence, because it is the one still-open session a
+  reader holding this file right now can act on — the run the log actually
+  ended on. It names no identifier: the point is what happened, not which
+  UUID it happened to.
+- **The count: how many *earlier* sessions never closed either?** Real
+  information, reported as a number rather than dropped — but a number, not a
+  list. A log that has passed through ninety crash-and-relaunch cycles should
+  not turn a chain-integrity report into ninety lines of UUIDs; the one that
+  matters is the last one, and burying it defeats the report.
+
 Signata itself makes the same observation from the other side. It writes a
 marker at launch and clears it at graceful termination, so a marker still
 present at the next launch means the previous run ended uncleanly — recorded
@@ -264,11 +287,18 @@ chain verified. It reports, it does not judge:
 
 ```
 open = []
+latest_started = null
 for each parsed entry, in order:
-    if kind == "sessionStarted": open.append(detail.sessionID)
+    if kind == "sessionStarted":
+        open.append(detail.sessionID)
+        latest_started = detail.sessionID
     if kind == "sessionEnded" and detail.sessionID in open: remove it
 
-if open is non-empty: note that the log ended while Signata was still running
+final_open = open is non-empty and open[-1] == latest_started
+
+if final_open:
+    note that the log ended while Signata was still running (no identifier)
+    if len(open) > 1: note the count of earlier sessions that also never closed
 ```
 
 ## What the chain does and does not prove
@@ -302,9 +332,10 @@ adversary, and it should never be described as one.
 Exit codes: `0` intact or pre-chain only, `1` broken or entries missing, `2`
 log unreadable. An unterminated session is exit `0` with an extra line.
 
-Sample logs that exercise the intact, tampered, missing-entry and
-unterminated-session paths are in [`samples/`](../samples), and the
-[README](../README.md) walks through running them.
+Sample logs that exercise the intact, tampered, missing-entry,
+unterminated-session and multiple-unterminated-session paths are in
+[`samples/`](../samples), and the [README](../README.md) walks through
+running them.
 
 ## Versioning
 

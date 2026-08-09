@@ -46,6 +46,7 @@ check intact.jsonl       0 "Chain intact: 10 entries verified (1-10)"
 check tampered.jsonl     1 "Chain broken at entry 5: does not follow from entry 4"
 check truncated.jsonl    1 "Entries missing between 3 and 8"
 check open-session.jsonl 0 "Chain intact: 10 entries verified (1-10)"
+check crash-loop.jsonl    0 "Chain intact: 7 entries verified (1-7)"
 
 # The intact log must also carry the caveat about the newest entry. It is the
 # one limitation a reader is most likely to miss, so the tool states it every
@@ -66,7 +67,10 @@ fi
 # the whole line. A fragment match would let the tail be reworded while this
 # suite stayed green and the README went quietly stale -- which is the exact
 # failure this file exists to prevent.
-open_session_note="Note: the log ended while Signata was still running. Session C1F30B57-8E42-49A6-B0D3-5A7E62149FBC was started and never closed, so that run was terminated without the chance to record its own end -- a force quit, a crash, or a power cut. The chain itself is unaffected."
+#
+# No session ID in it, on purpose: the note mirrors the app's own verdict,
+# which reports only whether the log's final session is open, not who it was.
+open_session_note="Note: the log ended while Signata was still running. The final session was started and never closed, so that run was terminated without the chance to record its own end -- a force quit, a crash, or a power cut. The chain itself is unaffected."
 
 if ! $PYTHON verify-signata-log.py samples/open-session.jsonl | grep -qxF "$open_session_note"; then
     echo "FAIL open-session.jsonl: the unterminated-session note did not match"
@@ -75,6 +79,27 @@ if ! $PYTHON verify-signata-log.py samples/open-session.jsonl | grep -qxF "$open
     failures=$((failures + 1))
 else
     echo "ok   open-session.jsonl -> notes the unterminated session"
+fi
+
+# A log with a crash loop -- several sessions in a row, none of them closed --
+# must still lead with the same one-sentence headline about the final session,
+# and demote the earlier ones to a count rather than naming all of them. This
+# is the exact case that used to dump every unclosed session's UUID into the
+# output; the fix is that it doesn't, and this pins that.
+crash_loop_earlier_note="Note: 2 earlier runs also ended without recording an end."
+
+if ! $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -qxF "$open_session_note"; then
+    echo "FAIL crash-loop.jsonl: missing the final-session headline"
+    failures=$((failures + 1))
+elif ! $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -qxF "$crash_loop_earlier_note"; then
+    echo "FAIL crash-loop.jsonl: the earlier-runs count did not match"
+    echo "  expected: $crash_loop_earlier_note"
+    failures=$((failures + 1))
+elif $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -q "AAAAAAAA-0001\|BBBBBBBB-0002"; then
+    echo "FAIL crash-loop.jsonl: named an earlier session's identifier"
+    failures=$((failures + 1))
+else
+    echo "ok   crash-loop.jsonl -> headline plus a count, no identifiers"
 fi
 
 # The converse, and the reason the note is worth trusting: a log whose sessions
