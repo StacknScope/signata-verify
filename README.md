@@ -2,7 +2,7 @@
 
 The published format specifications and standalone verifiers for [Signata](https://signata.app)'s tamper-evident event log and its offline licenses.
 
-Signata records what physically happened to a Mac while nobody was watching: wake, sleep, screen lock, USB devices, mounted volumes. Every entry is hash-linked to the one before it, so editing or deleting history is detectable.
+Signata records what physically happened to a Mac while nobody was watching: wake, sleep, screen lock, USB devices, mounted volumes. It also records what happened to itself — when it started, when it stopped, when protection was armed or a setting changed — so switching it off leaves an entry rather than a gap. Every entry is hash-linked to the one before it, so editing or deleting history is detectable.
 
 This repository is how you check that claim without taking our word for it.
 
@@ -109,6 +109,52 @@ Both fail. The rest of this README explains why.
 
 ---
 
+## What Signata records about itself
+
+A log of what happened to a Mac has an obvious hole in it: the periods when the thing doing the recording wasn't running, or wasn't armed. A gap in a timeline is ambiguous. Nothing happened, or nothing was watching?
+
+So Signata writes its own state changes into the same chain, under these kinds:
+
+| `kind` | Meaning |
+|---|---|
+| `sessionStarted` | Signata began running |
+| `sessionEnded` | Signata stopped running, gracefully |
+| `armed` | Protection was turned on |
+| `disarmed` | Protection was turned off |
+| `settingChanged` | A named setting changed value |
+| `entitlementChanged` | The licence state changed |
+| `logReadFailed` | The log existed at launch but couldn't be read |
+
+They're ordinary entries, hashed and linked like every other one. Most carry a `detail` object with the specifics — which setting, from what to what, what caused it, which session. The [format specification](docs/event-log-format.md#the-detail-object) lists every field and every value.
+
+That last kind is worth a sentence. If Signata can't read its own log at launch, it says so in the log rather than carrying on quietly. "I couldn't read your history" and "you have no history" would otherwise look identical, and one of them is a great deal more interesting than the other.
+
+### A log that ends mid-session
+
+`sessionStarted` and `sessionEnded` pair up by session ID. A start with no matching end means the run never got to write its own ending.
+
+Which is precisely the case worth catching. Quitting normally writes a `sessionEnded`. A force quit, a kernel panic and a yanked power cable write nothing at all — there's no code running to write it. So a log whose last session was never closed is a log of a run that was cut short.
+
+The fourth sample is exactly that:
+
+```bash
+python3 verify-signata-log.py samples/open-session.jsonl
+```
+
+```
+Chain intact: 10 entries verified (1-10)
+Note: the log ended while Signata was still running. Session C1F30B57-8E42-49A6-B0D3-5A7E62149FBC was started and never closed, so that run was terminated without the chance to record its own end -- a force quit, a crash, or a power cut. The chain itself is unaffected.
+Note: the newest entry is not covered by any later link, so an edit to it is not detectable here.
+```
+
+✅ Exit code `0`, and that is deliberate. The chain is intact; every link matches. An open session is a finding about the recording, not about the file's integrity, and if the verifier returned `1` here then every force quit would look like tampering — which would tell you the opposite of the truth in exactly the situation where being told the truth matters.
+
+It's also an honest limit rather than a clever detection. A program that isn't executing can't record its own death. Someone who force-quits Signata and never lets it run again leaves a log ending in an open session, and that open session is all the evidence there is.
+
+**And this is the whole of the change.** None of it altered `seq`, `prev`, or how a line is hashed, and no previously specified entry's bytes changed. A verifier written against version 1 of the specification reads `samples/open-session.jsonl` and reports `Chain intact: 10 entries verified (1-10)`, same as this one — it just doesn't name the new kinds or mention the open session. That property is checked, not asserted.
+
+---
+
 ## How the chain works
 
 A SHA-256 hash is a fingerprint of a piece of text. Feed it a line of the log and you get back 64 characters. The useful properties: the same text always produces the same fingerprint, and changing anything at all, even one character or one space, produces a completely different one. You can't work backwards from a fingerprint to the text, and you can't find a different line that yields the same fingerprint.
@@ -205,6 +251,12 @@ Worth being precise about what a clean result means here: it tells you the file 
 | ❌ `Entries missing between N and M` | `1` | `seq` skips. Entries were deleted from the middle. |
 | ⚠️ `Could not read log: ...` | `2` | Wrong path, or the file isn't readable. Not a verdict about integrity. |
 
+One further line accompanies a clean result rather than replacing it:
+
+| Output | Exit | Meaning |
+|---|---|---|
+| ⚠️ `Note: the log ended while Signata was still running...` | unchanged | A session was started and never closed. The run was cut short. [Details above](#a-log-that-ends-mid-session). |
+
 Exit codes make this scriptable, so you can check a log in a pipeline without reading the output:
 
 ```bash
@@ -282,6 +334,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/intact.jsonl`](samples/intact.jsonl) | A clean ten-entry log. |
 | [`samples/tampered.jsonl`](samples/tampered.jsonl) | The same log with entry 4 edited. |
 | [`samples/truncated.jsonl`](samples/truncated.jsonl) | The same log with entries 4 to 7 deleted. |
+| [`samples/open-session.jsonl`](samples/open-session.jsonl) | An intact log that ends while Signata was still running. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
 | [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |

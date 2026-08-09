@@ -42,9 +42,10 @@ check() {
     echo "ok   $file -> $first_line"
 }
 
-check intact.jsonl    0 "Chain intact: 10 entries verified (1-10)"
-check tampered.jsonl  1 "Chain broken at entry 5: does not follow from entry 4"
-check truncated.jsonl 1 "Entries missing between 3 and 8"
+check intact.jsonl       0 "Chain intact: 10 entries verified (1-10)"
+check tampered.jsonl     1 "Chain broken at entry 5: does not follow from entry 4"
+check truncated.jsonl    1 "Entries missing between 3 and 8"
+check open-session.jsonl 0 "Chain intact: 10 entries verified (1-10)"
 
 # The intact log must also carry the caveat about the newest entry. It is the
 # one limitation a reader is most likely to miss, so the tool states it every
@@ -54,6 +55,26 @@ if ! $PYTHON verify-signata-log.py samples/intact.jsonl | grep -q "newest entry 
     failures=$((failures + 1))
 else
     echo "ok   intact.jsonl -> states the unprotected-head caveat"
+fi
+
+# A log that ends mid-session must say so, and must still exit 0. The exit code
+# is asserted above: an open session is a finding about the recording, not a
+# broken chain, and conflating the two would make a force quit look like
+# tampering.
+if ! $PYTHON verify-signata-log.py samples/open-session.jsonl | grep -q "ended while Signata was still running"; then
+    echo "FAIL open-session.jsonl: missing the unterminated-session note"
+    failures=$((failures + 1))
+else
+    echo "ok   open-session.jsonl -> notes the unterminated session"
+fi
+
+# The converse, and the reason the note is worth trusting: a log whose sessions
+# all closed must not carry it.
+if $PYTHON verify-signata-log.py samples/intact.jsonl | grep -q "ended while Signata was still running"; then
+    echo "FAIL intact.jsonl: reported an unterminated session that is not there"
+    failures=$((failures + 1))
+else
+    echo "ok   intact.jsonl -> no unterminated-session note"
 fi
 
 # A path that does not exist is a read failure, not a verdict about integrity.
