@@ -96,12 +96,12 @@ optional and every member is a string.
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `setting` | Stable identifier for the setting that changed | e.g. `trigger.usb`, `evidence.camera`, `evidence.retentionDays`, `delivery.telegram` |
-| `from` | Previous value | e.g. `on`, `off`, a number as a string |
-| `to` | New value, in the same vocabulary as `from` | as above |
+| `setting` | Stable identifier for the setting that changed | the twelve identifiers below |
+| `from` | Previous value | `on`, `off`, or a number as a string |
+| `to` | New value | `on`, `off`, a number as a string, `reconfigured`, or one of `trial`, `licensed`, `expired` |
 | `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
 | `sessionID` | Ties a session start to its end | opaque string, unique per run |
-| `outcome` | Result of an attempted action | `accepted`, `refused`, `clean`, `unclean`, `unknown`, `unreadable` |
+| `outcome` | Result of an attempted action | `clean`, `unclean`, `unknown`, `unreadable` |
 
 Two rules a verifier can rely on:
 
@@ -121,6 +121,56 @@ plain strings rather than a closed set. This payload gets read by independent
 tools years after it is written, and a token a future reader has not seen
 should read as an unfamiliar value, not as a parse failure. Treat any list
 here as open.
+
+### `setting` identifiers
+
+A closed set in the application, so it can be given in full rather than by
+example — an implementer has nowhere else to enumerate it from. A
+`settingChanged` entry carries one of:
+
+| Group | Identifiers |
+| --- | --- |
+| Triggers | `trigger.wakeSleep`, `trigger.lockUnlock`, `trigger.usb`, `trigger.volume`, `trigger.display`, `trigger.audioOutput` |
+| Evidence capture | `evidence.camera`, `evidence.screenshot` |
+| Evidence limits | `evidence.retentionDays`, `evidence.storageCapMB` |
+| Delivery channels | `delivery.telegram`, `delivery.webhook` |
+
+Trigger, evidence-capture and delivery-channel settings move between `on` and
+`off`. The two evidence limits are numbers written as strings.
+
+### `to: "reconfigured"`, and the missing `from`
+
+A `settingChanged` on a `delivery.*` identifier may carry `to` as the literal
+`reconfigured` with **no `from` at all**. It is the one entry in this format
+that deliberately records less than it knows, and the reason belongs here
+rather than in a reader's guesswork.
+
+For most webhook services the URL *is* the credential — anyone holding it can
+post as you — which is already why Signata keeps it in the Keychain rather
+than in preferences. Writing the old and new values into an append-only log
+that users are encouraged to export and hand to other people would put a
+secret somewhere it can never be taken back out of.
+
+So the entry records **that** a delivery channel's configuration changed, and
+deliberately nothing about what it changed to. There is no `from` because
+there is no before-value it would be safe to write.
+
+This is narrower than it may look. Turning a channel off is an ordinary
+`on` → `off` change with both values present, because switching a channel off
+does not touch its stored credentials. Only reconfiguration is redacted.
+
+### `to` on `entitlementChanged`
+
+`entitlementChanged` carries `to` as one of `trial`, `licensed` or `expired`,
+and `cause` as `entitlement` — attributed to the licence rather than to a
+person, because nobody chose it and a reader must not infer that anyone did.
+
+### Reserved `outcome` values
+
+`accepted` and `refused` are reserved for the result of an attempted action
+and are **not written by any released version**. They are named so that a
+future entry using them is not mistaken for something else. A verifier should
+not expect to encounter them today.
 
 ## Sessions
 

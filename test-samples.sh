@@ -61,8 +61,17 @@ fi
 # is asserted above: an open session is a finding about the recording, not a
 # broken chain, and conflating the two would make a force quit look like
 # tampering.
-if ! $PYTHON verify-signata-log.py samples/open-session.jsonl | grep -q "ended while Signata was still running"; then
-    echo "FAIL open-session.jsonl: missing the unterminated-session note"
+#
+# Pinned as the whole line rather than a fragment, because the README quotes
+# the whole line. A fragment match would let the tail be reworded while this
+# suite stayed green and the README went quietly stale -- which is the exact
+# failure this file exists to prevent.
+open_session_note="Note: the log ended while Signata was still running. Session C1F30B57-8E42-49A6-B0D3-5A7E62149FBC was started and never closed, so that run was terminated without the chance to record its own end -- a force quit, a crash, or a power cut. The chain itself is unaffected."
+
+if ! $PYTHON verify-signata-log.py samples/open-session.jsonl | grep -qxF "$open_session_note"; then
+    echo "FAIL open-session.jsonl: the unterminated-session note did not match"
+    echo "  expected: $open_session_note"
+    echo "  actual:   $($PYTHON verify-signata-log.py samples/open-session.jsonl | sed -n 2p)"
     failures=$((failures + 1))
 else
     echo "ok   open-session.jsonl -> notes the unterminated session"
