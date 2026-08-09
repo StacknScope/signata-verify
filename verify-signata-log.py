@@ -79,39 +79,56 @@ def open_sessions(records):
 
 
 def describe_open_sessions(still_open, final_open):
-    """The note for a log that ends mid-session, or None if it does not.
+    """The session notes for a log, or None if it has nothing to report.
 
-    Mirrors the app's own verdict: the headline fires on the final session,
-    not on every unclosed one, and never names an identifier -- a real log
-    can carry dozens of these, and a wall of UUIDs would bury the one finding
-    that matters (the run this log actually ended on was cut short) under
-    ninety historical ones that are not news to anyone.
+    Two independent observations, and keeping them independent is the point.
 
-    Earlier unclosed sessions are not discarded, just demoted: they surface
-    as a count on their own line rather than a list of who they were.
+    The headline -- the log's final session never closed -- is about how this
+    file ends, and it is the one a reader holding the file can act on. It
+    names no identifier: a real log carries dozens of these, and the question
+    is what happened, not which UUID it happened to.
+
+    The count is about the file's history: earlier runs that also never
+    recorded an end. It is reported as a number rather than a list for the
+    same reason, and it is reported whether or not the headline fires. An
+    earlier version returned early when the final session had closed, which
+    suppressed the count on exactly the logs where it was the only thing left
+    to say -- a log ending in a graceful quit with ninety force quits behind
+    it read as though nothing had ever gone wrong.
 
     Deliberately phrased as an observation about the recording rather than as
     a defect. It carries no exit code of its own: a run that was killed is
-    exactly what this entry exists to make visible, and reporting it as a
+    exactly what these entries exist to make visible, and reporting one as a
     broken chain would tell the reader the opposite of the truth.
     """
-    if not final_open:
-        return None
+    lines = []
 
-    lines = [
-        "Note: the log ended while Signata was still running. The final "
-        "session was started and never closed, so that run was terminated "
-        "without the chance to record its own end -- a force quit, a crash, "
-        "or a power cut. The chain itself is unaffected."
-    ]
+    if final_open:
+        lines.append(
+            "Note: the log ended while Signata was still running. The final "
+            "session was started and never closed, so that run was terminated "
+            "without the chance to record its own end -- a force quit, a crash, "
+            "or a power cut. The chain itself is unaffected."
+        )
 
-    earlier = len(still_open) - 1
+    # The final session is in still_open only when it is the open one, so it
+    # is discounted here rather than filtered out of the list upstream --
+    # open_sessions() reports what it found, and the reporting layer decides
+    # which of those the reader is being told about.
+    earlier = len(still_open) - (1 if final_open else 0)
+
     if earlier == 1:
-        lines.append("Note: 1 earlier run also ended without recording an end.")
+        lines.append(
+            "Note: 1 earlier run ended without recording its own end -- a "
+            "force quit, a crash, or a power cut."
+        )
     elif earlier > 1:
-        lines.append(f"Note: {earlier} earlier runs also ended without recording an end.")
+        lines.append(
+            f"Note: {earlier} earlier runs ended without recording their own "
+            "end -- a force quit, a crash, or a power cut each time."
+        )
 
-    return "\n".join(lines)
+    return "\n".join(lines) if lines else None
 
 
 def verify(lines):

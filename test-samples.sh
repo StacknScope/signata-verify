@@ -47,6 +47,7 @@ check tampered.jsonl     1 "Chain broken at entry 5: does not follow from entry 
 check truncated.jsonl    1 "Entries missing between 3 and 8"
 check open-session.jsonl 0 "Chain intact: 10 entries verified (1-10)"
 check crash-loop.jsonl    0 "Chain intact: 7 entries verified (1-7)"
+check closed-session.jsonl 0 "Chain intact: 8 entries verified (1-8)"
 
 # The intact log must also carry the caveat about the newest entry. It is the
 # one limitation a reader is most likely to miss, so the tool states it every
@@ -86,7 +87,7 @@ fi
 # and demote the earlier ones to a count rather than naming all of them. This
 # is the exact case that used to dump every unclosed session's UUID into the
 # output; the fix is that it doesn't, and this pins that.
-crash_loop_earlier_note="Note: 2 earlier runs also ended without recording an end."
+crash_loop_earlier_note="Note: 2 earlier runs ended without recording their own end -- a force quit, a crash, or a power cut each time."
 
 if ! $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -qxF "$open_session_note"; then
     echo "FAIL crash-loop.jsonl: missing the final-session headline"
@@ -100,6 +101,36 @@ elif $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -q "AAAAAAAA-
     failures=$((failures + 1))
 else
     echo "ok   crash-loop.jsonl -> headline plus a count, no identifiers"
+fi
+
+# The regression for DEF-02, and the shape no sample covered until now: a log
+# whose final session closed cleanly, with force quits earlier in its history.
+#
+# Both halves matter. The headline must not fire -- claiming this log "ended
+# while Signata was still running" is the false statement DEF-02 was filed on.
+# But the count must still fire: a verifier that answers a wrong question by
+# going silent has traded a wrong answer for a missing one, and the two
+# earlier runs in this file are real history a reader should be told about.
+if $PYTHON verify-signata-log.py samples/closed-session.jsonl | grep -q "ended while Signata was still running"; then
+    echo "FAIL closed-session.jsonl: claimed the log ended mid-run, but its final session closed cleanly"
+    failures=$((failures + 1))
+elif ! $PYTHON verify-signata-log.py samples/closed-session.jsonl | grep -qxF "$crash_loop_earlier_note"; then
+    echo "FAIL closed-session.jsonl: the earlier-runs count did not match"
+    echo "  expected: $crash_loop_earlier_note"
+    echo "  actual:   $($PYTHON verify-signata-log.py samples/closed-session.jsonl | sed -n 2p)"
+    failures=$((failures + 1))
+else
+    echo "ok   closed-session.jsonl -> counts earlier runs, makes no claim about the ending"
+fi
+
+# A log with no session entries at all must stay silent about both. The
+# converse assertion for the headline already exists above; this is its twin
+# for the count, and without it the count could start firing on every log.
+if $PYTHON verify-signata-log.py samples/intact.jsonl | grep -q "earlier run"; then
+    echo "FAIL intact.jsonl: reported earlier unclosed runs in a log with no session entries"
+    failures=$((failures + 1))
+else
+    echo "ok   intact.jsonl -> no earlier-runs count"
 fi
 
 # The converse, and the reason the note is worth trusting: a log whose sessions
