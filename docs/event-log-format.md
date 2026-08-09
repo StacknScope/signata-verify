@@ -298,7 +298,7 @@ for each parsed entry, in order:
     if kind == "sessionStarted":
         open.append(detail.sessionID)
         latest_started = detail.sessionID
-    if kind == "sessionEnded" and detail.sessionID in open: remove it
+    if kind == "sessionEnded" and detail.sessionID is not null and detail.sessionID in open: remove it
 
 final_open = open is non-empty and open[-1] == latest_started
 

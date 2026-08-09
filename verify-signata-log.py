@@ -56,6 +56,11 @@ def open_sessions(records):
     the run the log actually ended on -- the most recent session started --
     is the one still unclosed. That is the one still-open session a reader
     holding this file right now can act on; the rest are history.
+
+    Assumes session IDs are unique within the file, which is how Signata
+    writes them -- a fresh UUID per launch, never reused. A hand-edited or
+    hand-built log that repeats one is outside what this walk was designed
+    to read correctly.
     """
     still_open = []
     latest_started = None

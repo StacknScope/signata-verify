@@ -180,7 +180,7 @@ Note: 2 earlier runs ended without recording their own end -- a force quit, a cr
 Note: the newest entry is not covered by any later link, so an edit to it is not detectable here.
 ```
 
-No headline, because this log did not end mid-run — saying otherwise would be a plain false statement about the file in front of you. But the two earlier force quits are still reported, because they still happened. An earlier version of the verifier got this backwards in both directions at once: it announced that *every* log with any unclosed session in its past had ended mid-run, and then, once that was fixed, said nothing at all about a history of force quits whenever the file ended tidily. A tool whose value rests on not inventing findings has to be equally careful about not withholding them.
+No headline, because this log did not end mid-run — saying otherwise would be a plain false statement about the file in front of you. But the two earlier force quits are still reported, because they still happened. An earlier version of the verifier got this backwards in both directions in turn: it announced that *every* log with any unclosed session in its past had ended mid-run, and then, once that was fixed, said nothing at all about a history of force quits whenever the file ended tidily. A tool whose value rests on not inventing findings has to be equally careful about not withholding them.
 
 **And this is the whole of the change.** None of it altered `seq`, `prev`, or how a line is hashed, and no previously specified entry's bytes changed. A verifier written against version 1 of the specification reads `samples/open-session.jsonl` and reports `Chain intact: 10 entries verified (1-10)`, same as this one — it just doesn't name the new kinds or mention the open session. That property is checked, not asserted.
 
@@ -287,7 +287,8 @@ One further line accompanies a clean result rather than replacing it:
 | Output | Exit | Meaning |
 |---|---|---|
 | ⚠️ `Note: the log ended while Signata was still running...` | unchanged | The log's final session was started and never closed. That run was cut short. [Details above](#a-log-that-ends-mid-session). |
-| ⚠️ `Note: N earlier runs ended without recording their own end...` | unchanged | Earlier sessions in this log were never closed. Shown whether or not the note above it fires — a log can end cleanly and still have force quits in its history. |
+| ⚠️ `Note: 1 earlier run ended without recording its own end...` | unchanged | Exactly one earlier session in this log was never closed. Shown whether or not the note above it fires — a log can end cleanly and still have one force quit in its history. |
+| ⚠️ `Note: N earlier runs ended without recording their own end...` | unchanged | More than one earlier session in this log was never closed. Same condition as the singular form above, plural count. |
 
 Exit codes make this scriptable, so you can check a log in a pipeline without reading the output:
 
@@ -370,6 +371,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/open-session.jsonl`](samples/open-session.jsonl) | An intact log that ends while Signata was still running. |
 | [`samples/crash-loop.jsonl`](samples/crash-loop.jsonl) | An intact log with three sessions in a row, none of them closed. |
 | [`samples/closed-session.jsonl`](samples/closed-session.jsonl) | The same crash loop, ending in a clean shutdown. Reports the history, not the ending. |
+| [`samples/one-earlier.jsonl`](samples/one-earlier.jsonl) | A closed final session with exactly one abandoned run behind it — the singular count, on its own. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
 | [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |
