@@ -361,6 +361,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 
 | Path | What it is |
 |---|---|
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in these tools, and when. The formats version separately. |
 | [`verify-signata-log.py`](verify-signata-log.py) | The log verifier. Standard library only. |
 | [`docs/event-log-format.md`](docs/event-log-format.md) | The log format specification. Canonical. |
 | [`samples/intact.jsonl`](samples/intact.jsonl) | A clean ten-entry log. |
