@@ -8,11 +8,14 @@ The log and licence **formats** version separately, in
 a tool *prints*; a change there alters what a log or licence *is*. Nothing in
 this file has ever changed the second kind.
 
-Exit codes have never changed: `0` intact or pre-chain only, `1` broken or
-entries missing, `2` unreadable. Session state has never affected them and
-does not now.
+Exit codes have never changed: `0` for an intact chain, a pre-chain-only log,
+or an empty log (`No events`); `1` for a broken chain or missing entries; `2`
+when the log can't be read, and also when the tool is invoked with the wrong
+number of arguments (it prints its own usage and exits `2` without ever
+opening a file — a different reason for the same code, not an inconsistency).
+Session state has never affected them and does not now.
 
-## 2026-08-09
+## 2026-08-09 (`35d7e3c`–`8761bf9`) — unreleased; `v1.0.0` predates both fixes below
 
 ### Fixed — the session notes described the wrong thing, twice
 
@@ -35,15 +38,44 @@ it reported none of them. The headline and the count are now independent: the
 headline is about how the file ends, the count is about its history, and a
 tidy ending does not make the history untrue.
 
+**The count line's wording changed too, in the same commits, and that is
+easy to miss if you only read the paragraphs above.** Before:
+
+```
+Note: 1 earlier run also ended without recording an end.
+Note: N earlier runs also ended without recording an end.
+```
+
+After:
+
+```
+Note: 1 earlier run ended without recording its own end -- a force quit, a crash, or a power cut.
+Note: N earlier runs ended without recording their own end -- a force quit, a crash, or a power cut each time.
+```
+
+Two ways this breaks silently, and both are worth checking for before you
+upgrade a pinned copy of this tool: a pipeline that greps the old sentence
+verbatim stops matching and will not tell you it stopped; a pipeline that
+counts output lines to detect a log with abandoned runs behind it will now
+see one more line than before on a log that ends closed, because that is
+exactly the line the second fix above stopped suppressing.
+
 ### Added
 
 - `samples/crash-loop.jsonl` — three sessions in a row, none closed.
 - `samples/closed-session.jsonl` — the same crash loop followed by a clean
   shutdown. The shape that separates the two notes, and the one no sample
   covered while the defects above were live.
+- `samples/one-earlier.jsonl` — a closed final session with exactly one
+  abandoned run behind it. The singular wording above (`1 earlier run...`)
+  had no sample exercising it until this one.
 
-## 2026-08-08
+## 2026-08-08 — `e7deff3`
 
-Initial publication of `verify-signata-log.py` and
-`verify-signata-license.sh`, with the log and licence format specifications
-and the sample logs and licences they are checked against.
+Initial publication of `verify-signata-license.sh`, with the licence format
+specification and the sample licences it is checked against.
+
+## 2026-08-07 — `b935530` (tagged `v1.0.0` at `cf32bbf`)
+
+Initial publication of `verify-signata-log.py`, with the log format
+specification and the sample logs it is checked against.
