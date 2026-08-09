@@ -48,6 +48,7 @@ check truncated.jsonl    1 "Entries missing between 3 and 8"
 check open-session.jsonl 0 "Chain intact: 10 entries verified (1-10)"
 check crash-loop.jsonl    0 "Chain intact: 7 entries verified (1-7)"
 check closed-session.jsonl 0 "Chain intact: 8 entries verified (1-8)"
+check one-earlier.jsonl   0 "Chain intact: 5 entries verified (1-5)"
 
 # The intact log must also carry the caveat about the newest entry. It is the
 # one limitation a reader is most likely to miss, so the tool states it every
@@ -87,20 +88,34 @@ fi
 # and demote the earlier ones to a count rather than naming all of them. This
 # is the exact case that used to dump every unclosed session's UUID into the
 # output; the fix is that it doesn't, and this pins that.
+#
+# Pinned as a whole-block equality, not three independent greps: order is the
+# entire editorial point (headline first, count second, unprotected-head
+# caveat last), and independent greps for membership don't pin order. A
+# fragment-level check would stay green even if the two notes swapped places,
+# or if the caveat moved above them -- either of which would leave this
+# suite passing while README.md's quoted block went stale.
 crash_loop_earlier_note="Note: 2 earlier runs ended without recording their own end -- a force quit, a crash, or a power cut each time."
+head_caveat="Note: the newest entry is not covered by any later link, so an edit to it is not detectable here."
 
-if ! $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -qxF "$open_session_note"; then
-    echo "FAIL crash-loop.jsonl: missing the final-session headline"
-    failures=$((failures + 1))
-elif ! $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -qxF "$crash_loop_earlier_note"; then
-    echo "FAIL crash-loop.jsonl: the earlier-runs count did not match"
-    echo "  expected: $crash_loop_earlier_note"
+expected_crash_loop="$(printf '%s\n%s\n%s\n%s\n' \
+    "Chain intact: 7 entries verified (1-7)" "$open_session_note" \
+    "$crash_loop_earlier_note" "$head_caveat")"
+
+if [ "$($PYTHON verify-signata-log.py samples/crash-loop.jsonl)" != "$expected_crash_loop" ]; then
+    echo "FAIL crash-loop.jsonl: output did not match the expected block"
+    echo "  expected:"
+    echo "$expected_crash_loop" | sed 's/^/    /'
+    echo "  actual:"
+    $PYTHON verify-signata-log.py samples/crash-loop.jsonl | sed 's/^/    /'
     failures=$((failures + 1))
 elif $PYTHON verify-signata-log.py samples/crash-loop.jsonl | grep -q "AAAAAAAA-0001\|BBBBBBBB-0002"; then
+    # Guards a different property than the block equality above: even a
+    # correctly ordered, correctly worded count must not leak an identifier.
     echo "FAIL crash-loop.jsonl: named an earlier session's identifier"
     failures=$((failures + 1))
 else
-    echo "ok   crash-loop.jsonl -> headline plus a count, no identifiers"
+    echo "ok   crash-loop.jsonl -> headline plus a count, no identifiers, in order"
 fi
 
 # The regression for DEF-02, and the shape no sample covered until now: a log
@@ -111,16 +126,43 @@ fi
 # But the count must still fire: a verifier that answers a wrong question by
 # going silent has traded a wrong answer for a missing one, and the two
 # earlier runs in this file are real history a reader should be told about.
-if $PYTHON verify-signata-log.py samples/closed-session.jsonl | grep -q "ended while Signata was still running"; then
-    echo "FAIL closed-session.jsonl: claimed the log ended mid-run, but its final session closed cleanly"
-    failures=$((failures + 1))
-elif ! $PYTHON verify-signata-log.py samples/closed-session.jsonl | grep -qxF "$crash_loop_earlier_note"; then
-    echo "FAIL closed-session.jsonl: the earlier-runs count did not match"
-    echo "  expected: $crash_loop_earlier_note"
-    echo "  actual:   $($PYTHON verify-signata-log.py samples/closed-session.jsonl | sed -n 2p)"
+#
+# Also a whole-block equality, for the same reason as crash-loop above: this
+# is the one sample where the headline is absent altogether, so it is also
+# the one where accidentally emitting it in the wrong place is easiest to miss
+# with fragment-only assertions.
+expected_closed_session="$(printf '%s\n%s\n%s\n' \
+    "Chain intact: 8 entries verified (1-8)" "$crash_loop_earlier_note" "$head_caveat")"
+
+if [ "$($PYTHON verify-signata-log.py samples/closed-session.jsonl)" != "$expected_closed_session" ]; then
+    echo "FAIL closed-session.jsonl: output did not match the expected block"
+    echo "  expected:"
+    echo "$expected_closed_session" | sed 's/^/    /'
+    echo "  actual:"
+    $PYTHON verify-signata-log.py samples/closed-session.jsonl | sed 's/^/    /'
     failures=$((failures + 1))
 else
     echo "ok   closed-session.jsonl -> counts earlier runs, makes no claim about the ending"
+fi
+
+# The shape no sample covered before this pass: a log ending cleanly with
+# exactly *one* abandoned run behind it -- the singular branch in
+# describe_open_sessions(), reachable only when `earlier == 1`. Pinned as a
+# full block for the same reason as the two samples above.
+one_earlier_note="Note: 1 earlier run ended without recording its own end -- a force quit, a crash, or a power cut."
+
+expected_one_earlier="$(printf '%s\n%s\n%s\n' \
+    "Chain intact: 5 entries verified (1-5)" "$one_earlier_note" "$head_caveat")"
+
+if [ "$($PYTHON verify-signata-log.py samples/one-earlier.jsonl)" != "$expected_one_earlier" ]; then
+    echo "FAIL one-earlier.jsonl: output did not match the expected block"
+    echo "  expected:"
+    echo "$expected_one_earlier" | sed 's/^/    /'
+    echo "  actual:"
+    $PYTHON verify-signata-log.py samples/one-earlier.jsonl | sed 's/^/    /'
+    failures=$((failures + 1))
+else
+    echo "ok   one-earlier.jsonl -> singular earlier-run note, no headline"
 fi
 
 # A log with no session entries at all must stay silent about both. The
