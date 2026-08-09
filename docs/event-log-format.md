@@ -206,11 +206,17 @@ visually separate:
   reader holding this file right now can act on — the run the log actually
   ended on. It names no identifier: the point is what happened, not which
   UUID it happened to.
-- **The count: how many *earlier* sessions never closed either?** Real
-  information, reported as a number rather than dropped — but a number, not a
-  list. A log that has passed through ninety crash-and-relaunch cycles should
-  not turn a chain-integrity report into ninety lines of UUIDs; the one that
-  matters is the last one, and burying it defeats the report.
+- **The count: how many *earlier* sessions never closed?** Real information,
+  reported as a number rather than dropped — but a number, not a list. A log
+  that has passed through ninety crash-and-relaunch cycles should not turn a
+  chain-integrity report into ninety lines of UUIDs; the one that matters is
+  the last one, and burying it defeats the report.
+
+**These two are independent, and a verifier must not gate one on the other.**
+A log whose final session closed gracefully can still have force quits behind
+it, and that history does not stop being true because the file happens to end
+tidily. Reporting the count only when the headline fires hides it on precisely
+the logs where it is the only thing left to say.
 
 Signata itself makes the same observation from the other side. It writes a
 marker at launch and clears it at graceful termination, so a marker still
@@ -298,7 +304,10 @@ final_open = open is non-empty and open[-1] == latest_started
 
 if final_open:
     note that the log ended while Signata was still running (no identifier)
-    if len(open) > 1: note the count of earlier sessions that also never closed
+
+earlier = len(open) - (1 if final_open else 0)
+if earlier > 0:
+    note the count of earlier sessions that never closed
 ```
 
 ## What the chain does and does not prove
