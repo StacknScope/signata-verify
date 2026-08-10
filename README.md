@@ -443,6 +443,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/head-malformed-key-hex.txt`](samples/head-malformed-key-hex.txt) | An introduced key that is not valid hex at all. |
 | [`samples/head-malformed-signature-hex.txt`](samples/head-malformed-signature-hex.txt) | A signature that is not valid hex at all. |
 | [`samples/head-invalid-der-key.txt`](samples/head-invalid-der-key.txt) | An introduced key that is valid hex but not valid DER. |
+| [`samples/head-invalid-der-signature.txt`](samples/head-invalid-der-signature.txt) | A signature that is valid hex but not valid DER. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
 | [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |

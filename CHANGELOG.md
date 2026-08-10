@@ -21,10 +21,13 @@ inconsistency). Session state has never affected them and does not now.
 Amends the entry below, which is itself still unreleased — no tag has ever
 shipped `chainHeadSigned` or `signingKeyIntroduced` in the shape being
 changed here, so this is one version-2.1 entry corrected in place, not a
-version break. Had a release already carried the old shape, this would be a
-new version instead; see [D6](docs/event-log-format.md#versioning) on why
-that distinction matters and [Versioning](docs/event-log-format.md#versioning)
-for how the format document itself records it.
+version break. The rule this follows: the specification and verifier
+describe a format change before any build ships it, so a shape that no
+release ever carried can still be corrected in place rather than versioned
+as a break. Had a release already carried the old shape, this would be a
+new version instead; see
+[Versioning](docs/event-log-format.md#versioning) for how the format
+document itself records that distinction.
 
 ### Changed — the format: dedicated fields instead of a reused `from`/`to`
 
@@ -72,10 +75,13 @@ Exit code is unchanged in every case: `1`, same as before. This is precision
 of message, not a verdict change.
 
 Also newly covered by `test-head-samples.sh`, previously checked by hand
-only: malformed-hex key, malformed-hex signature, and the valid-hex/invalid-DER
-case above. `samples/head-malformed-key-hex.txt`,
-`samples/head-malformed-signature-hex.txt` and
-`samples/head-invalid-der-key.txt` exercise the three.
+only: malformed-hex key, malformed-hex signature, and valid-hex/invalid-DER
+for each of the key and the signature — both sides of that last pair share
+the same underlying defect, so both are pinned rather than leaving one
+sibling untested. `samples/head-malformed-key-hex.txt`,
+`samples/head-malformed-signature-hex.txt`,
+`samples/head-invalid-der-key.txt` and
+`samples/head-invalid-der-signature.txt` exercise the four.
 
 ### Fixed — a theoretical gap in `verify-signata-log.py`'s key-provenance walk
 
@@ -97,7 +103,7 @@ signed head covers, did not. It now does, in
 ### Unaffected
 
 `seq`, `prev`, how a line is hashed, the chain verification algorithm, and
-every field and kind that predates this entry. All 7 pre-existing sample
+every field and kind that predates this entry. All 8 pre-existing sample
 logs verify identically before and after this amendment — same exit codes,
 same wording, checked by running both the pre-amendment and post-amendment
 `verify-signata-log.py` against every one of them and `diff`-ing stdout and
