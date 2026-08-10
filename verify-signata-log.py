@@ -169,6 +169,15 @@ def broken_head_key_reference(records):
     introduced = set()
 
     for record in records:
+        # Only chained entries can meaningfully introduce or claim a signing
+        # key -- Signata cannot produce a pre-chain signingKeyIntroduced or
+        # chainHeadSigned entry today, so this is a defensive guard against a
+        # theoretical one rather than a live bug: a hand-built or future log
+        # with one of these kinds before the chain starts must not be walked
+        # here as though "earlier in the file" meant "earlier in the chain."
+        if record.get("seq") is None or record.get("prev") is None:
+            continue
+
         kind = record.get("kind")
         detail = record.get("detail")
         if not isinstance(detail, dict):

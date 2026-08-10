@@ -61,6 +61,27 @@ check "stdin" 0 \
     "VALID: the chain head is signed by the key introduced at entry 1." \
     sh -c "cat samples/head-valid.txt | $VERIFY -"
 
+# Three ways an input can be structurally malformed rather than just failing
+# to verify, found in review and previously checked only by hand. Each must
+# name the real problem -- not-hex, or hex-but-not-DER -- rather than falling
+# through to "the signature does not verify," which is reserved for
+# well-formed input that genuinely fails the cryptographic check.
+check "malformed key (not hex)" 1 \
+    "INVALID: the signingKeyIntroduced entry at entry 1 has a malformed key (not valid hex)." \
+    $VERIFY samples/head-malformed-key-hex.txt
+
+check "malformed signature (not hex)" 1 \
+    "INVALID: the signature at entry 51 is not valid hex." \
+    $VERIFY samples/head-malformed-signature-hex.txt
+
+# Valid hex, but the bytes it decodes to are not a valid DER-encoded SPKI
+# public key. Before this fix this fell all the way through to the generic
+# "the signature does not verify" message, blaming the signature for a
+# problem that was actually in the key.
+check "key is hex but not DER" 1 \
+    "INVALID: the signingKeyIntroduced entry at entry 1 names a key that is valid hex but not valid DER (no public key could be parsed from it)." \
+    $VERIFY samples/head-invalid-der-key.txt
+
 # A log with no chainHeadSigned entry at all is not a verdict about a forged
 # head -- there is nothing here to verify, one way or the other. Exit 2,
 # matching the "could not read" family rather than "INVALID".

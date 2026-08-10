@@ -440,6 +440,9 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/head-valid.txt`](samples/head-valid.txt) | A chain head, signed by a key the same excerpt introduces. |
 | [`samples/head-moved.txt`](samples/head-moved.txt) | The same signature, relabelled as covering a different `seq`. |
 | [`samples/head-wrong-key.txt`](samples/head-wrong-key.txt) | A head naming a `keyID` that excerpt never introduces. |
+| [`samples/head-malformed-key-hex.txt`](samples/head-malformed-key-hex.txt) | An introduced key that is not valid hex at all. |
+| [`samples/head-malformed-signature-hex.txt`](samples/head-malformed-signature-hex.txt) | A signature that is not valid hex at all. |
+| [`samples/head-invalid-der-key.txt`](samples/head-invalid-der-key.txt) | An introduced key that is valid hex but not valid DER. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
 | [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |

@@ -110,14 +110,16 @@ optional and every member is a string.
 | Field | Meaning | Values |
 | --- | --- | --- |
 | `setting` | Stable identifier for the setting that changed | the twelve identifiers below |
-| `from` | Previous value — except on `chainHeadSigned`, see below | `on`, `off`, a number as a string, or (on `chainHeadSigned`) a `seq` as a decimal string |
-| `to` | New value — except on `signingKeyIntroduced`, see below | `on`, `off`, a number as a string, `reconfigured`, one of `trial`/`licensed`/`expired`, or (on `signingKeyIntroduced`) a DER public key as lowercase hex |
+| `from` | Previous value | `on`, `off`, or a number as a string |
+| `to` | New value | `on`, `off`, a number as a string, `reconfigured`, or one of `trial`/`licensed`/`expired` |
 | `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
 | `sessionID` | Ties a session start to its end | opaque string, unique per run |
 | `outcome` | Result of an attempted action | `clean`, `unclean`, `unknown`, `unreadable` |
 | `digest` | SHA-256 of the chain entry a signed head covers | 64-character lowercase hex |
 | `signature` | The signature over the signing payload (see below) | DER-encoded ECDSA, lowercase hex |
 | `keyID` | Identifies the signing key involved — names it, is not it | 16-character lowercase hex |
+| `coversSeq` | The `seq` of the chain entry a signed head's signature covers | decimal string |
+| `publicKey` | The public key a `signingKeyIntroduced` entry records | DER-encoded (X.509 SubjectPublicKeyInfo), lowercase hex |
 
 Two rules a verifier can rely on:
 
@@ -181,21 +183,28 @@ does not touch its stored credentials. Only reconfiguration is redacted.
 and `cause` as `entitlement` — attributed to the licence rather than to a
 person, because nobody chose it and a reader must not infer that anyone did.
 
-### `from` on `chainHeadSigned`, and `to` on `signingKeyIntroduced`
+### `coversSeq` and `publicKey`
 
-Both of these are reused fields carrying something other than a before/after
-value, and both are worth being explicit about, the same way `to:
-"reconfigured"` above is.
+`chainHeadSigned` and `signingKeyIntroduced` do not have a genuine
+"previous"/"new" pair to record, so unlike every other kind in this section
+they do not use `from`/`to` at all. Each carries a dedicated field instead:
 
-On `chainHeadSigned`, `from` is not a previous value — it is the `seq` of the
-chain entry the signature covers, as a decimal string. On
-`signingKeyIntroduced`, `to` is not a new value — it is the introduced public
-key itself, DER-encoded, lowercase hex. Neither kind has a genuine
-"previous"/"new" pair to record; both fields were reused rather than given
-dedicated names, because the alternative — a `detail` object whose meaning
-depends on more than `kind` alone, or a proliferation of single-use field
-names — was judged worse. A verifier should not read either as a change of
-state the way it would for `settingChanged`.
+- `chainHeadSigned` carries `coversSeq` — the `seq` of the chain entry the
+  signature covers, as a decimal string. Deliberately not named `seq`: a
+  `chainHeadSigned` entry already has its own `seq`, the entry's own position
+  in the chain, and the signature covers a *different* position, usually the
+  one immediately before it. Calling the detail field `seq` would leave a
+  reader unable to tell, from the field name alone, which position is meant.
+- `signingKeyIntroduced` carries `publicKey` — the introduced key itself,
+  DER-encoded, lowercase hex.
+
+An earlier draft of this format reused `from` and `to` for these two values,
+the same way `to: "reconfigured"` above deliberately omits `from`. That was a
+mistake worth naming rather than quietly correcting: the security-critical
+part of this format is the wrong place to make a reader disambiguate a reused
+field name from context, especially a reader who cannot ask a follow-up
+question. `coversSeq` and `publicKey` are additive, optional fields, present
+only on the one kind each of them belongs to.
 
 ### Reserved `outcome` values
 
@@ -360,7 +369,7 @@ for each parsed entry, in order:
 This is deliberately narrow. It cannot tell you a signature is genuine —
 that needs `verify-signata-head.sh`, described in
 [Chain-head anchoring](#chain-head-anchoring) below — and it does not check
-that `detail.digest` correctly names the entry at `detail.from`. What it
+that `detail.digest` correctly names the entry at `detail.coversSeq`. What it
 does check is whether a `chainHeadSigned` entry's `keyID` corresponds to any
 `signingKeyIntroduced` entry earlier in the same file. That is worth having
 on its own: the newest entry in a log is otherwise unprotected by the hash
@@ -386,10 +395,10 @@ the newest entry itself, rather than only linking forward from it.
 Before Signata signs anything, it writes one of these, carrying the public
 key it will sign with:
 
-- `detail.to` — the public key, DER-encoded (X.509 SubjectPublicKeyInfo,
-  ECDSA P-256 — the same encoding `openssl ec -pubout -outform DER` and
-  CryptoKit's `P256.Signing.PublicKey.derRepresentation` both produce),
-  lowercase hex.
+- `detail.publicKey` — the public key, DER-encoded (X.509
+  SubjectPublicKeyInfo, ECDSA P-256 — the same encoding `openssl ec -pubout
+  -outform DER` and CryptoKit's `P256.Signing.PublicKey.derRepresentation`
+  both produce), lowercase hex.
 - `detail.keyID` — the first 16 lowercase hex characters of the SHA-256
   digest of those DER bytes. It names the key; it is not key material, and
   nothing about it lets a reader recover the key.
@@ -402,21 +411,35 @@ the public key from; there is nowhere else it is published.
 
 Written once a head is signed. Carries:
 
-- `detail.from` — the `seq` of the chain entry the signature covers, as a
-  decimal string. This is *not* necessarily the `seq` of the
-  `chainHeadSigned` entry itself, which is the next chain position after
-  whatever it signed.
+- `detail.coversSeq` — the `seq` of the chain entry the signature covers, as
+  a decimal string. This is *not* the `seq` of the `chainHeadSigned` entry
+  itself, which is the next chain position after whatever it signed — hence
+  the name: this entry's own `seq` and the `seq` it covers are two different
+  numbers, and `coversSeq` says which one this field is.
 - `detail.digest` — the SHA-256 of that entry's stored line, lowercase hex.
   This is the same value a verifier already computes while checking the
   hash chain: it is exactly what the *next* entry's `prev` would be,
   computed one entry earlier than that next entry exists.
+
+  Worked example, the same way [the `prev` example above](#the-chain) hashes
+  a stored line by hand. This prints the fingerprint of the first line of
+  `samples/intact.jsonl`:
+
+  ```bash
+  head -1 samples/intact.jsonl | tr -d '\n' | shasum -a 256
+  ```
+
+  A `chainHeadSigned` entry with `coversSeq: "1"` covering that log would
+  carry exactly this value, unquoted, as its `digest` — the identical
+  computation, over the identical bytes, that a verifier already performs
+  while walking the hash chain.
 - `detail.signature` — the signature, DER-encoded ECDSA, lowercase hex.
 - `detail.keyID` — which introduced key produced it.
 
 ### The signing payload
 
 The signature covers this exact byte string, with `$SEQ` standing for the
-decimal `seq` from `detail.from` and `$DIGEST` for the 64-character
+decimal `seq` from `detail.coversSeq` and `$DIGEST` for the 64-character
 lowercase-hex value of `detail.digest`:
 
 ```
@@ -450,9 +473,17 @@ It finds the newest `chainHeadSigned` entry in the log, then the key to
 check it against: the `signingKeyIntroduced` entry whose `detail.keyID`
 matches the head's `detail.keyID`, among those at or before the head's own
 `seq` in the file, preferring the newest such match. It rebuilds that key's
-SPKI PEM from the hex DER in `detail.to`, reconstructs the signing payload
-from `detail.from` and `detail.digest`, and checks the signature in
-`detail.signature` against it with OpenSSL.
+SPKI PEM from the hex DER in `detail.publicKey`, reconstructs the signing
+payload from `detail.coversSeq` and `detail.digest`, and checks the
+signature in `detail.signature` against it with OpenSSL.
+
+It also distinguishes, in what it reports, between the key or signature
+being **absent**, being **hex but not valid DER**, and the signature simply
+**not verifying**. The first two are structural problems with the input —
+something is malformed independently of any cryptography — and are reported
+as such rather than folded into "the signature does not verify," which is
+reserved for the case where the input is well-formed and the check itself
+fails.
 
 **A signature that verifies against a key introduced later in the file is a
 failure, not a pass.** That key was not the one in force when the head was
@@ -554,8 +585,12 @@ new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
 
 **Version 2.1 (2026-08-09).** Added `chainHeadSigned` and
-`signingKeyIntroduced`, and the `digest`, `signature` and `keyID` detail
-fields they use. Nothing about `seq`, `prev`, hashing or the chain
+`signingKeyIntroduced`, and the `digest`, `signature`, `keyID`, `coversSeq`
+and `publicKey` detail fields they use. No release of this document was
+tagged with `chainHeadSigned` or `signingKeyIntroduced` reusing `from`/`to`
+the way earlier kinds do — that shape was corrected, in place, before any
+release shipped it, which is why this is recorded as one version-2.1 entry
+rather than a 2.1 and a 2.2. Nothing about `seq`, `prev`, hashing or the chain
 verification algorithm changed, and no previously specified entry's bytes
 changed. A verifier written against version 2 or version 1 reads a version
 2.1 log and reports the same verdict about its integrity; it simply does not

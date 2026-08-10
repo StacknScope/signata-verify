@@ -16,6 +16,93 @@ with the wrong number of arguments (it prints its own usage and exits `2`
 without ever opening a file — a different reason for the same code, not an
 inconsistency). Session state has never affected them and does not now.
 
+## 2026-08-09 — amendment: `coversSeq`/`publicKey`, head-verifier precision, a bookkeeping guard
+
+Amends the entry below, which is itself still unreleased — no tag has ever
+shipped `chainHeadSigned` or `signingKeyIntroduced` in the shape being
+changed here, so this is one version-2.1 entry corrected in place, not a
+version break. Had a release already carried the old shape, this would be a
+new version instead; see [D6](docs/event-log-format.md#versioning) on why
+that distinction matters and [Versioning](docs/event-log-format.md#versioning)
+for how the format document itself records it.
+
+### Changed — the format: dedicated fields instead of a reused `from`/`to`
+
+`chainHeadSigned` and `signingKeyIntroduced` previously reused the same
+`detail.from`/`detail.to` fields that `settingChanged` and friends use for
+genuine previous/new values — documented, but with an explicit exception
+carved out on every reader who reached those two kinds. Two independent
+reviewers flagged the same thing: the security-critical part of this format
+is the wrong place to make a reader disambiguate a reused field name from
+context, in a document whose reader cannot ask a follow-up question.
+
+- `chainHeadSigned` now carries `detail.coversSeq` where it carried
+  `detail.from`. Named `coversSeq` rather than `seq` on purpose: this entry
+  already has its own `seq`, and the signature covers a different one —
+  calling the detail field `seq` would have reintroduced exactly the
+  ambiguity this change removes.
+- `signingKeyIntroduced` now carries `detail.publicKey` where it carried
+  `detail.to`.
+- `verify-signata-head.sh` reads the new field names. `verify-signata-log.py`
+  needed no change here — it never inspected either field, only `keyID`.
+- `samples/head-valid.txt`, `samples/head-moved.txt`,
+  `samples/head-wrong-key.txt` and `samples/head-key-not-introduced.jsonl`
+  are updated to the new field names. No other sample carries either kind.
+
+**No other use of `from`/`to` changed.** `settingChanged`,
+`entitlementChanged` and every other kind that genuinely records a
+previous/new value pair are untouched — this was narrowly the two chain-head
+kinds that had no such pair to record in the first place.
+
+### Fixed — `verify-signata-head.sh` blamed the wrong thing on malformed DER
+
+Reported in the same review. A key or signature that is valid hex but does
+not decode to a valid DER structure was reaching the OpenSSL verify call
+uncaught, failing there, and being reported as `the signature does not
+verify against the key in force...` — true of the exit code, wrong about the
+cause. The tool now checks each independently, before verification is
+attempted, and names the actual problem:
+
+```
+INVALID: the signingKeyIntroduced entry at entry 1 names a key that is valid hex but not valid DER (no public key could be parsed from it).
+INVALID: the signature at entry 51 is valid hex but not valid DER (it could not be parsed as an ECDSA signature).
+```
+
+Exit code is unchanged in every case: `1`, same as before. This is precision
+of message, not a verdict change.
+
+Also newly covered by `test-head-samples.sh`, previously checked by hand
+only: malformed-hex key, malformed-hex signature, and the valid-hex/invalid-DER
+case above. `samples/head-malformed-key-hex.txt`,
+`samples/head-malformed-signature-hex.txt` and
+`samples/head-invalid-der-key.txt` exercise the three.
+
+### Fixed — a theoretical gap in `verify-signata-log.py`'s key-provenance walk
+
+`broken_head_key_reference()` walked every parsed record, not only chained
+ones. Harmless today — Signata cannot produce a pre-chain `chainHeadSigned`
+or `signingKeyIntroduced` entry — but a hand-built or future log could carry
+one before the chain starts, and nothing stopped it from being read as
+though "earlier in the file" meant "earlier in the chain." A one-line guard
+now considers a record only once it has both `seq` and `prev`.
+
+### Added — a worked example for `detail.digest`
+
+The `prev`/hash-chain section has always shown its arithmetic by hand
+(`head -1 samples/intact.jsonl | tr -d '\n' | shasum -a 256`).
+`detail.digest`, which is computed exactly the same way over the entry a
+signed head covers, did not. It now does, in
+[the `chainHeadSigned` section](docs/event-log-format.md#chainheadsigned).
+
+### Unaffected
+
+`seq`, `prev`, how a line is hashed, the chain verification algorithm, and
+every field and kind that predates this entry. All 7 pre-existing sample
+logs verify identically before and after this amendment — same exit codes,
+same wording, checked by running both the pre-amendment and post-amendment
+`verify-signata-log.py` against every one of them and `diff`-ing stdout and
+exit codes.
+
 ## 2026-08-09 — chain-head anchoring; no tagged release yet
 
 The log format itself gained two kinds and three detail fields; that change

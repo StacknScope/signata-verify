@@ -124,23 +124,23 @@ fi
 # --- find the head -----------------------------------------------------------
 #
 # "The head" is the newest chainHeadSigned entry in the file -- the last one
-# that appears, not the one with the highest detail.from. A log can only ever
-# have one current head; earlier signed heads are history, not the thing a
-# reader holding this file right now needs verified.
+# that appears, not the one with the highest detail.coversSeq. A log can only
+# ever have one current head; earlier signed heads are history, not the thing
+# a reader holding this file right now needs verified.
 head_line="$(grep '"kind":"chainHeadSigned"' <<<"$log" | tail -1)"
 
 [ -n "$head_line" ] || die "Could not verify: no chainHeadSigned entry found in this log."
 
 head_seq="$(json_number_field "$head_line" seq)"
 head_detail="$(detail_of "$head_line")"
-head_from="$(json_string_field "$head_detail" from)"
+head_covers_seq="$(json_string_field "$head_detail" coversSeq)"
 head_digest="$(json_string_field "$head_detail" digest)"
 head_signature="$(json_string_field "$head_detail" signature)"
 head_keyid="$(json_string_field "$head_detail" keyID)"
 
-if [ -z "$head_seq" ] || [ -z "$head_from" ] || [ -z "$head_digest" ] || \
+if [ -z "$head_seq" ] || [ -z "$head_covers_seq" ] || [ -z "$head_digest" ] || \
    [ -z "$head_signature" ] || [ -z "$head_keyid" ]; then
-    printf 'INVALID: the chainHeadSigned entry is missing a required field (from, digest, signature or keyID).\n'
+    printf 'INVALID: the chainHeadSigned entry is missing a required field (coversSeq, digest, signature or keyID).\n'
     exit 1
 fi
 
@@ -151,7 +151,7 @@ fi
 # later in the file does not count: it was not the key in force when this
 # head was signed, whatever order the file happens to be in today.
 best_intro_seq=""
-best_intro_der=""
+best_intro_pubkey=""
 
 while IFS= read -r intro_line; do
     [ -n "$intro_line" ] || continue
@@ -166,11 +166,11 @@ while IFS= read -r intro_line; do
 
     if [ -z "$best_intro_seq" ] || [ "$intro_seq" -gt "$best_intro_seq" ]; then
         best_intro_seq="$intro_seq"
-        best_intro_der="$(json_string_field "$intro_detail" to)"
+        best_intro_pubkey="$(json_string_field "$intro_detail" publicKey)"
     fi
 done <<<"$(grep '"kind":"signingKeyIntroduced"' <<<"$log")"
 
-if [ -z "$best_intro_der" ]; then
+if [ -z "$best_intro_pubkey" ]; then
     printf 'INVALID: entry %s names keyID %s, which no signingKeyIntroduced entry at or before that position introduces.\n' \
         "$head_seq" "$head_keyid"
     printf '\nEither this key was never introduced in this log, or it was introduced\n'
@@ -180,8 +180,16 @@ if [ -z "$best_intro_der" ]; then
 fi
 
 # --- verify --------------------------------------------------------------------
+#
+# Every failure below is one of three different things, and the message says
+# which: the input is not even hex, the input is hex but not valid DER (so it
+# could never have been produced by a real key or a real signature, whatever
+# it claims), or the input is well-formed and the cryptographic check itself
+# failed. Folding the first two into "the signature does not verify" would
+# blame the wrong thing -- that message is reserved for the case where
+# nothing about the input is structurally wrong.
 
-if ! is_hex "$best_intro_der"; then
+if ! is_hex "$best_intro_pubkey"; then
     printf 'INVALID: the signingKeyIntroduced entry at entry %s has a malformed key (not valid hex).\n' "$best_intro_seq"
     exit 1
 fi
@@ -193,26 +201,40 @@ fi
 workdir="$(mktemp -d)" || die "Could not create a temporary directory"
 trap 'rm -rf "$workdir"' EXIT
 
-pem_from_spki_der "$best_intro_der" > "$workdir/key.pem"
+pem_from_spki_der "$best_intro_pubkey" > "$workdir/key.pem"
 printf '%s' "$head_signature" | xxd -r -p > "$workdir/signature.der" 2>/dev/null
+
+# The key and signature are each valid hex, but hex alone doesn't mean the
+# bytes it decodes to are a well-formed DER structure. Check each on its own,
+# before ever reaching the actual cryptographic verification below, so a
+# malformed key is never reported as "the signature does not verify" -- it
+# never got that far.
+if ! "$OPENSSL_BIN" pkey -pubin -in "$workdir/key.pem" -noout >/dev/null 2>&1; then
+    printf 'INVALID: the signingKeyIntroduced entry at entry %s names a key that is valid hex but not valid DER (no public key could be parsed from it).\n' "$best_intro_seq"
+    exit 1
+fi
+if ! "$OPENSSL_BIN" asn1parse -in "$workdir/signature.der" -inform DER >/dev/null 2>&1; then
+    printf 'INVALID: the signature at entry %s is valid hex but not valid DER (it could not be parsed as an ECDSA signature).\n' "$head_seq"
+    exit 1
+fi
 
 # The exact bytes docs/event-log-format.md#the-signing-payload specifies:
 # literal concatenation, never a re-encoding of either value.
-printf 'signata-chain-head:v1:%s:%s' "$head_from" "$head_digest" > "$workdir/payload"
+printf 'signata-chain-head:v1:%s:%s' "$head_covers_seq" "$head_digest" > "$workdir/payload"
 
 if ! "$OPENSSL_BIN" dgst -sha256 -verify "$workdir/key.pem" \
         -signature "$workdir/signature.der" "$workdir/payload" >/dev/null 2>&1; then
     printf 'INVALID: the signature does not verify against the key in force at entry %s (keyID %s).\n' \
         "$head_seq" "$head_keyid"
-    printf '\nEither the head was altered after signing, or it never covered entry %s.\n' "$head_from"
+    printf '\nEither the head was altered after signing, or it never covered entry %s.\n' "$head_covers_seq"
     printf 'A signature is bound to one seq and does not verify if lifted to another.\n'
     exit 1
 fi
 
 printf 'VALID: the chain head is signed by the key introduced at entry %s.\n' "$best_intro_seq"
-printf '  covers:  entry %s (digest %s)\n' "$head_from" "$head_digest"
+printf '  covers:  entry %s (digest %s)\n' "$head_covers_seq" "$head_digest"
 printf '  keyID:   %s\n' "$head_keyid"
-printf '\nThis proves entry %s had this digest at the time of signing, under a key\n' "$head_from"
+printf '\nThis proves entry %s had this digest at the time of signing, under a key\n' "$head_covers_seq"
 printf 'that cannot be exported. It does not prove anything about entries Signata\n'
 printf 'has not yet signed, and it is not a chain-integrity check -- run\n'
 printf 'verify-signata-log.py for that.\n'
