@@ -390,11 +390,21 @@ defect, and it must not treat it as a refusal — nobody refused anything.
 **The absence of an `authorizationChallenged` entry is no evidence either
 way, and must never be read as evidence that no challenge occurred.**
 
-Signata writes these entries with a best-effort append that returns nothing
-and swallows its own failure: no call site can notice a dropped write, and
-nothing retries. A transient I/O failure at the exact moment of a refused
-challenge drops the single most valuable line this feature produces, with no
-trace anywhere that it was dropped.
+Signata writes these entries with an append that does not retry. If it fails,
+the entry is gone, and nothing later recovers it.
+
+**The failure is not silent, but the notice is not in the log.** A failed
+write is reported out of band — a row in the app's diagnostics, and an alert
+to the owner's own channel — because an entry saying "the log could not be
+written" cannot be written to the log that just refused a write. So the owner
+of a running Mac has a chance of learning that something was lost. Someone
+handed the file afterwards does not: **nothing inside the file records that
+anything is missing from it.**
+
+That is what makes the absence of an entry prove nothing from the file alone.
+A transient I/O failure at the moment of a refused challenge drops the single
+most valuable line this feature produces, and the file that results is
+byte-for-byte indistinguishable from one in which nobody was ever challenged.
 
 This is the same limit that already applies to `sessionEnded` — see
 [Sessions](#sessions) — stated here explicitly because a reader meeting a
