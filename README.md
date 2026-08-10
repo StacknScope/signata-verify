@@ -184,6 +184,22 @@ No headline, because this log did not end mid-run — saying otherwise would be 
 
 **And this is the whole of the change.** None of it altered `seq`, `prev`, or how a line is hashed, and no previously specified entry's bytes changed. A verifier written against version 1 of the specification reads `samples/open-session.jsonl` and reports `Chain intact: 10 entries verified (1-10)`, same as this one — it just doesn't name the new kinds or mention the open session. That property is checked, not asserted.
 
+### When someone had to authenticate first
+
+Signata has an optional setting, off by default, that asks for Touch ID, an Apple Watch, or the login password before protection stops or before what it records changes. Every time it asks, the answer goes into the chain:
+
+| `kind` | Meaning |
+|---|---|
+| `authorizationChallenged` | Authentication was demanded before a protected action, and this is how it ended |
+
+`detail.setting` says which action was guarded — `disarm`, `quit`, `changeTrigger`, `changeEvidence`, or `disableRequirement` — and `detail.outcome` says how it went: `granted`, `refused`, `unavailable`, or `requested` for a prompt whose answer never arrived. Nothing about the credential itself is recorded. Not the method, not the number of attempts, not a hash of anything.
+
+The refusals are the reason this exists. *"Someone tried to stop Signata at 03:14 and could not"* is an intrusion attempt with a timestamp, written down precisely because it failed.
+
+Two cautions, both at more length in [the specification](docs/event-log-format.md#authorization-challenges). `refused` means a person was there and did not get in; a screen that locked mid-prompt is `unavailable`, not `refused`, because manufacturing an intrusion signal out of the machine's own housekeeping would make the useful token worthless. And these entries are written best-effort: **the absence of one is not evidence that nobody was challenged.**
+
+None of this changes the chain. They are ordinary entries with ordinary `seq` and `prev`, and `verify-signata-log.py` needed no change to read a log full of them.
+
 ---
 
 ## How the chain works
@@ -324,7 +340,9 @@ What the chain does buy you is real, and worth being accurate about: casual edit
 
 ## Signing the chain head
 
-The gap just above — the newest entry has nothing pointing at it yet — has one narrower defense. Signata can sign that entry with a key generated inside a Secure Enclave, which never leaves it: not to a backup, not to iCloud, not to anywhere an attacker who has the log could also reach the key.
+The gap just above — the newest entry has nothing pointing at it yet — has one narrower defense planned. It would sign that entry with a key generated inside a Secure Enclave, which never leaves it: not to a backup, not to iCloud, not to anywhere an attacker who has the log could also reach the key.
+
+> **No Signata release does this yet.** The mechanism is built and reviewed on Signata's side, and it is not connected — nothing in the shipping app creates that key, signs a head, or publishes one. The format and the tooling are specified ahead of it on purpose, so that a verifier written today is right on the day it turns on. **If you go looking for these entries in your own log you will not find them, and that is expected.** Until it ships, [what the chain doesn't prove](#what-this-does-not-prove) is the whole of the story: the newest entry is unprotected, and a wholesale rebuild isn't detectable from inside the file.
 
 Signing writes two more kinds into the same chain:
 

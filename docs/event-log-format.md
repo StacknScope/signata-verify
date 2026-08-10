@@ -1,12 +1,12 @@
 # Signata Event Log Format
 
-**Version 2.1. Status: stable as of 2026-08-09.**
+**Version 2.2. Status: stable as of 2026-08-10.**
 
-Version 2 is additive over version 1, and version 2.1 is additive over
-version 2: each names further `kind` values and optional fields, and none of
-them change anything about `seq`, `prev`, or how a line is hashed. A verifier
-written against version 1 verifies a version 2.1 log correctly and reports
-the same verdict about its integrity. See [Versioning](#versioning).
+Each version in the 2.x line is additive over the one before it: each names
+further `kind` values and optional fields, and none of them change anything
+about `seq`, `prev`, or how a line is hashed. A verifier written against
+version 1 verifies a version 2.2 log correctly and reports the same verdict
+about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
 to implement an independent verifier. A reference implementation ships in
@@ -81,8 +81,11 @@ cannot read your history" and "you have no history" would render the same. It
 is written before anything else at launch, and its `detail.outcome` is
 `unreadable`.
 
-**What happened to the chain itself.** Added in version 2.1. Signata can sign
-the newest entry in its own chain, closing part of the gap described in
+**What happened to the chain itself.** Added in version 2.1, and **not yet
+written by any Signata release** — see the note at the head of
+[Chain-head anchoring](#chain-head-anchoring). Specified so that a verifier
+written today is correct on the day they appear. They close part of the gap
+described in
 [What the chain does and does not prove](#what-the-chain-does-and-does-not-prove):
 
 | `kind` | Meaning |
@@ -93,6 +96,20 @@ the newest entry in its own chain, closing part of the gap described in
 Both are ordinary chained entries, with an ordinary `seq` and `prev` like any
 other. Full mechanics, including the exact bytes a signature covers, are in
 [Chain-head anchoring](#chain-head-anchoring) below.
+
+**What happened when someone tried to switch Signata off.** Added in version
+2.2. Signata can optionally require the device owner's authentication —
+Touch ID, Apple Watch, or the login password — before protection stops or
+before what it records changes. Each such challenge is recorded:
+
+| `kind` | Meaning |
+| --- | --- |
+| `authorizationChallenged` | Authentication was demanded before a protected action, and this is what happened |
+
+Also an ordinary chained entry. Its `detail` vocabulary — which action was
+guarded, and how the challenge ended — is in
+[Authorization challenges](#authorization-challenges) below, and it is worth
+reading before treating one of these entries as evidence of anything.
 
 **A verifier that does not recognise a kind must still verify the chain.**
 These are ordinary chained entries with ordinary `seq` and `prev` fields. A
@@ -109,12 +126,12 @@ optional and every member is a string.
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `setting` | Stable identifier for the setting that changed | the twelve identifiers below |
-| `from` | Previous value | `on`, `off`, or a number as a string |
-| `to` | New value | `on`, `off`, a number as a string, `reconfigured`, or one of `trial`/`licensed`/`expired` |
+| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the sixteen setting identifiers below, or one of the five protected actions |
+| `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
+| `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
 | `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
 | `sessionID` | Ties a session start to its end | opaque string, unique per run |
-| `outcome` | Result of an attempted action | `clean`, `unclean`, `unknown`, `unreadable` |
+| `outcome` | Result of an attempted action | `clean`, `unclean`, `unknown`, `unreadable`, or — on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable` |
 | `digest` | SHA-256 of the chain entry a signed head covers | 64-character lowercase hex |
 | `signature` | The signature over the signing payload (see below) | DER-encoded ECDSA, lowercase hex |
 | `keyID` | Identifies the signing key involved — names it, is not it | 16-character lowercase hex |
@@ -151,10 +168,44 @@ example — an implementer has nowhere else to enumerate it from. A
 | Triggers | `trigger.wakeSleep`, `trigger.lockUnlock`, `trigger.usb`, `trigger.volume`, `trigger.display`, `trigger.audioOutput` |
 | Evidence capture | `evidence.camera`, `evidence.screenshot` |
 | Evidence limits | `evidence.retentionDays`, `evidence.storageCapMB` |
+| Evidence mode | `evidence.screenshotMode` |
 | Delivery channels | `delivery.telegram`, `delivery.webhook` |
+| App behaviour | `setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake` |
+| Authentication | `setting.requiresAuthorizationToStop` |
 
-Trigger, evidence-capture and delivery-channel settings move between `on` and
-`off`. The two evidence limits are numbers written as strings.
+Trigger, evidence-capture, delivery-channel, app-behaviour and authentication
+settings move between `on` and `off`. The two evidence limits are numbers
+written as strings. `evidence.screenshotMode` moves between the named modes
+`primaryOnly` and `allDisplaysStitched` — a token rather than the number the
+application stores internally, because a reader meeting `"to":"1"` years from
+now has no way to learn what `1` meant.
+
+Two of these deserve a word, because a reader could otherwise mistake them
+for cosmetic preferences:
+
+- `setting.autoArmOnSleep` governs whether Signata arms itself before the Mac
+  sleeps. Turning it off is the difference between a protected machine and an
+  unprotected one, which is why it is recorded rather than left to preferences.
+- `setting.requiresAuthorizationToStop` governs whether authentication is
+  demanded before protection stops — the feature described in
+  [Authorization challenges](#authorization-challenges). Turning it **on**
+  needs no authentication, so its `off` → `on` entry stands alone. Turning it
+  **off** is itself a guarded action, so an `on` → `off` entry is preceded by
+  an `authorizationChallenged` entry whose `detail.setting` is
+  `disableRequirement` and whose `detail.outcome` is `granted`. An `on` → `off`
+  entry with no such grant before it means either that no authenticator was
+  wired up on that machine — in which case the change is deliberately allowed
+  rather than blocked, so that a broken authenticator cannot lock an owner out
+  of their own setting — or that a challenge entry was written and did not
+  land. See
+  [Challenge entries are best effort](#challenge-entries-are-best-effort). It
+  is not, on its own, evidence of a bypass.
+
+**`setting` means different things on different kinds, and `kind` is what
+disambiguates.** A `settingChanged` entry's `setting` is one of the sixteen
+identifiers above. An `authorizationChallenged` entry's `setting` is one of
+the five protected actions below. The two vocabularies do not overlap, but a
+verifier should key off `kind` rather than off the token's shape.
 
 ### `to: "reconfigured"`, and the missing `from`
 
@@ -208,10 +259,163 @@ only on the one kind each of them belongs to.
 
 ### Reserved `outcome` values
 
-`accepted` and `refused` are reserved for the result of an attempted action
-and are **not written by any released version**. They are named so that a
-future entry using them is not mistaken for something else. A verifier should
-not expect to encounter them today.
+`accepted` is reserved for the result of an attempted action and is **not
+written by any version of Signata**. It is named so that a future entry using
+it is not mistaken for something else. A verifier should not expect to
+encounter it.
+
+`refused` **was** listed here as equally reserved and unwritten. That is no
+longer true: Signata 2.0 writes it on `authorizationChallenged` entries, with
+the meaning given in [Authorization challenges](#authorization-challenges)
+below. The stale sentence is corrected here rather than deleted, because a
+reader who checked this document before 2.0 and remembers "`refused` never
+appears" needs to see that the rule changed, not merely find the claim gone.
+
+## Authorization challenges
+
+Version 2.2. Signata has an optional, off-by-default setting —
+`setting.requiresAuthorizationToStop` — that demands the device owner's
+authentication before protection stops or before what Signata records
+changes. Every challenge it raises is written to the chain as an
+`authorizationChallenged` entry.
+
+**Why this is in the log at all.** The refusals are the point. *"Someone
+tried to stop Signata at 03:14 and could not"* is an intrusion attempt with a
+timestamp, recorded precisely because the attempt failed. The grants matter
+less, and are recorded mainly so that the refusals are not the only thing the
+log ever shows.
+
+### Fields
+
+An `authorizationChallenged` entry is an ordinary chained entry — ordinary
+`seq`, ordinary `prev`, hashed like any other line — and carries a `detail`
+object with exactly two members:
+
+| Field | Meaning |
+| --- | --- |
+| `setting` | Which protected action was guarded — one of the five below. **Not** a `settingChanged` identifier. |
+| `outcome` | How the challenge ended — one of the four below. |
+
+No other `detail` member is ever present on this kind. In particular there is
+no `from`, no `to`, and no `cause`: a challenge has no before-and-after pair
+to record, and attributing it to `user` would add nothing, since a challenge
+is by construction something a person was asked to answer.
+
+`summary` is human-readable and carries the same two facts in prose —
+`Authentication refused for disarm`, `Authentication requested for quit`. It
+is written for a person reading a timeline. **A verifier must read `detail`,
+never parse `summary`**; the prose is not part of this specification's
+guarantees and may be reworded or localized.
+
+**Nothing about the credential is ever recorded.** Not the method used
+(Touch ID, Apple Watch, or password), not the number of attempts, not a
+biometric template, not a hash of anything. The entry says an authentication
+was demanded and how it ended, and that is the whole of it.
+
+### `setting` — the five protected actions
+
+A closed set, given in full for the same reason the setting identifiers are:
+
+| Token | The action that was guarded |
+| --- | --- |
+| `disarm` | Stopping protection |
+| `quit` | Quitting Signata while it is armed |
+| `changeTrigger` | Changing which system events Signata records, while armed |
+| `changeEvidence` | Changing what Signata captures — camera, screenshots, the retention window, the storage cap, the screenshot mode — while armed |
+| `disableRequirement` | Turning off the authentication requirement itself |
+
+`changeTrigger` and `changeEvidence` are kept apart even though the two
+gates behave identically. A reader years from now needs to be able to tell
+*"someone was challenged for turning off camera capture"* from *"someone was
+challenged for turning off USB recording."* Those are different acts with
+different consequences, and one token for both would throw that distinction
+away for no gain.
+
+`quit`, `changeTrigger` and `changeEvidence` are raised only while Signata is
+armed, and `disarm` only arises when it is armed. `disableRequirement` is
+raised whether armed or not — a setting able to switch itself off without
+authenticating would protect nothing either way.
+
+**A `disarmed` entry carrying `cause: entitlement` is never preceded by a
+challenge, and that is correct.** When a trial or licence lapses, nobody
+chose to stop protection, so there is nobody to authenticate and no prompt is
+raised. Only `cause: user` disarms are guarded. A reader must not treat a
+challenge-free entitlement stop as a bypass.
+
+### `outcome` — the four results
+
+| Token | Meaning |
+| --- | --- |
+| `requested` | A challenge was raised and its result is not yet known |
+| `granted` | The device owner authenticated, and the guarded action proceeded |
+| `refused` | A person was present and the challenge ended without a grant — a wrong credential, an explicit cancel, choosing a fallback, or biometrics locked out by repeated failures |
+| `unavailable` | The challenge could not be put to anyone — nothing enrolled, the policy not evaluable, the prompt torn down by the system, no interactive session |
+
+**`refused` is a claim about a person, and the distinction from
+`unavailable` is deliberate.** Signata will not write `refused` for a screen
+that locked mid-prompt, an app-initiated cancellation, an invalidated
+context, or an unrecognised failure from a future OS: each of those is
+`unavailable`. Folding them into `refused` would manufacture an intrusion
+signal out of a machine's own housekeeping, and the value of a `refused`
+entry comes entirely from it being true. A verifier or a reader should treat
+`refused` as meaningful and `unavailable` as bookkeeping.
+
+**`refused` and `unavailable` have identical consequences inside Signata.**
+Both block the guarded action; neither stops the app, and neither stops it
+recording. The two tokens differ only in what the log says happened, which is
+why getting them right costs nothing operationally and matters entirely
+evidentially.
+
+### `requested`, and entries that have no outcome after them
+
+Every challenge writes exactly one entry, carrying its outcome — **except
+`quit`**, which writes two:
+
+1. `{"setting":"quit","outcome":"requested"}` before the prompt goes up.
+2. `{"setting":"quit","outcome":"granted"|"refused"|"unavailable"}` when it
+   is answered.
+
+Only `quit` needs the pair. The other four gates await their outcome and the
+guarded action simply does not happen until it arrives, so there is no state
+in which a prompt was raised, the guarded thing happened anyway, and the log
+is silent. Quit is different: the process may be gone before anyone answers.
+
+**A `requested` entry with no outcome entry after it is a fact, not a gap.**
+It means a prompt went up and the process stopped before it was answered.
+Read it that way. A verifier may report it; it must not treat it as a chain
+defect, and it must not treat it as a refusal — nobody refused anything.
+
+### Challenge entries are best effort
+
+**The absence of an `authorizationChallenged` entry is no evidence either
+way, and must never be read as evidence that no challenge occurred.**
+
+Signata writes these entries with a best-effort append that returns nothing
+and swallows its own failure: no call site can notice a dropped write, and
+nothing retries. A transient I/O failure at the exact moment of a refused
+challenge drops the single most valuable line this feature produces, with no
+trace anywhere that it was dropped.
+
+This is the same limit that already applies to `sessionEnded` — see
+[Sessions](#sessions) — stated here explicitly because a reader meeting a
+challenge entry for the first time would otherwise reasonably assume the
+record is complete. It is not a chain-integrity problem: nothing is
+corrupted, no `seq` is skipped, and a log missing such an entry verifies
+intact, correctly, because the entry never existed in the file.
+
+### What authentication does and does not do
+
+Stated here because a reader holding one of these entries is entitled to know
+what the control around it was worth.
+
+It raises the cost of *quietly* switching Signata off. It does not stop
+someone force-quitting Signata, stopping it from the Terminal, or starting
+the Mac from another disk to get past it entirely. macOS lets anyone with a
+session terminate any process, and a sandboxed menu-bar app cannot prevent
+that. What it changes is that the quiet route now costs an authentication and
+the loud route leaves an open session behind — see
+[Sessions](#sessions) — so every route to switching Signata off is either
+authenticated or noisy.
 
 ## Sessions
 
@@ -389,6 +593,20 @@ verification wrong.
 
 Version 2.1 adds a second, narrower layer on top of the hash chain: signing
 the newest entry itself, rather than only linking forward from it.
+
+> **No Signata release writes these two entries, and none is expected to
+> imminently.** The specification leads the application here — deliberately,
+> and further than usual. The signing and publishing mechanism is built and
+> reviewed in Signata, and it is not connected: nothing in the shipping app
+> creates a Secure Enclave key, signs a head, or publishes one. **If you are
+> looking for `chainHeadSigned` or `signingKeyIntroduced` in your own log, you
+> will not find them, and their absence says nothing is wrong.** Everything
+> below specifies what those entries are when they appear, so that a verifier
+> written today is correct on the day they do. Until then, the honest reading
+> of any Signata log is the one in
+> [What the chain does and does not prove](#what-the-chain-does-and-does-not-prove):
+> the newest entry is unprotected, and a wholesale rebuild is not detectable
+> from inside the file.
 
 ### `signingKeyIntroduced`
 
@@ -593,6 +811,28 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.2 (2026-08-10).** Added `authorizationChallenged` and the
+`outcome` tokens `requested`, `granted`, `refused` and `unavailable` it uses,
+along with the five protected-action tokens it carries in `setting`. Also
+corrects two things this document had wrong rather than merely incomplete:
+the `setting` identifier table listed twelve identifiers and called itself
+complete when the application writes sixteen — `evidence.screenshotMode`,
+`setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake` and
+`setting.requiresAuthorizationToStop` were missing, the first three of them
+since version 2 — and `refused` was described as reserved and unwritten,
+which `authorizationChallenged` makes false. Both corrections are recorded
+here rather than made silently: a specification whose enumerations are
+trusted as complete has to say when one of them was not.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed, and no previously specified entry's bytes changed. A verifier
+written against version 2.1, 2, or 1 reads a version 2.2 log and reports the
+same verdict about its integrity; it simply does not name the new kind.
+`verify-signata-log.py` needs no change to verify a log containing these
+entries and has none: `authorizationChallenged` adds no cryptographic
+material and no cross-entry invariant for a verifier to check, unlike the
+head-key provenance check version 2.1 added.
 
 **Version 2.1 (2026-08-09).** Added `chainHeadSigned` and
 `signingKeyIntroduced`, and the `digest`, `signature`, `keyID`, `coversSeq`

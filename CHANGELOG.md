@@ -16,6 +16,71 @@ with the wrong number of arguments (it prints its own usage and exits `2`
 without ever opening a file — a different reason for the same code, not an
 inconsistency). Session state has never affected them and does not now.
 
+## 2026-08-10 — format 2.2: `authorizationChallenged`, and three corrections
+
+**No tool changed.** This entry exists anyway, against this file's own scope,
+because a reader who sees the format document jump from 2.1 to 2.2 is
+entitled to know whether they need to re-run anything. They do not:
+`verify-signata-log.py`, `verify-signata-head.sh` and every sample are
+byte-identical to the entry below. `authorizationChallenged` adds no
+cryptographic material and no cross-entry invariant, so there is nothing new
+for a verifier to check — unlike version 2.1's head-key provenance, which did
+need code.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires: the public specification and
+verifier describe a log-format change before a release carries it, not on the
+same day.
+
+### Added — the format: `authorizationChallenged`
+
+Signata 2.0 adds an optional, off-by-default requirement that the device
+owner authenticate before protection stops or before what Signata records
+changes. Each challenge is written to the chain. See
+[Authorization challenges](docs/event-log-format.md#authorization-challenges)
+for the full definition: two `detail` members and nothing else, five
+protected-action tokens in `setting`, four outcome tokens in `outcome`, the
+`quit`-only `requested`/outcome pair, and the reasons `refused` and
+`unavailable` are kept apart.
+
+### Fixed — the `setting` identifier table was incomplete and said it was not
+
+`docs/event-log-format.md` listed twelve `settingChanged` identifiers and
+described the set as closed and given in full. The application writes
+sixteen. `evidence.screenshotMode`, `setting.autoArmOnSleep` and
+`setting.alertOnMaintenanceWake` have been missing since version 2;
+`setting.requiresAuthorizationToStop` arrives with the feature above. All
+four are now listed, with the two `setting.*` entries that are not cosmetic
+called out.
+
+An enumeration a reader is invited to treat as complete is worse wrong than
+one presented by example, because it converts an omission into a
+contradiction: an implementer who met `setting.autoArmOnSleep` against the
+old table had to decide whether their parser or the specification was broken.
+
+### Fixed — `refused` was documented as reserved and never written
+
+It now appears on `authorizationChallenged`. The reserved-values section says
+so explicitly, and says that the rule changed, rather than quietly dropping
+the token: a reader who checked this document before 2.0 and remembers
+"`refused` never appears" needs to see the correction, not find the claim
+gone. `accepted` remains reserved and unwritten.
+
+### Fixed — chain-head anchoring read as though Signata already does it
+
+It does not. The signing and publishing mechanism is built and reviewed on
+the application's side and **deliberately not connected**: no release creates
+a Secure Enclave key, signs a head, or publishes one. Version 2.1 specified
+the format ahead of the application on purpose, which is D6 working, but the
+prose did not say so anywhere a reader would meet it.
+
+Both `docs/event-log-format.md` and `README.md` now carry the statement at the
+head of their chain-head sections, and the version-2.1 entry in the kinds
+table is marked as not yet written by any release. Someone who goes looking
+for `chainHeadSigned` in their own log and does not find it should not
+conclude that anything is wrong — and until it ships, *What this does not
+prove* is the whole of the story about the newest entry.
+
 ## 2026-08-09 — amendment: `coversSeq`/`publicKey`, head-verifier precision, a bookkeeping guard
 
 Amends the entry below, which is itself still unreleased — no tag has ever
