@@ -413,9 +413,19 @@ Written once a head is signed. Carries:
 
 - `detail.coversSeq` — the `seq` of the chain entry the signature covers, as
   a decimal string. This is *not* the `seq` of the `chainHeadSigned` entry
-  itself, which is the next chain position after whatever it signed — hence
-  the name: this entry's own `seq` and the `seq` it covers are two different
+  itself: this entry's own `seq` and the `seq` it covers are two different
   numbers, and `coversSeq` says which one this field is.
+
+  **The gap between them is not always one.** Ordinarily
+  `chainHeadSigned`'s own `seq` is `coversSeq + 1` — the next chain position
+  after whatever it signed. But the *first* time a key signs anything, a
+  `signingKeyIntroduced` entry (below) is written immediately before the
+  signature, in the same operation, carrying the public key a verifier needs.
+  That entry sits between the covered entry and the signature, so for a
+  first signature `chainHeadSigned`'s own `seq` is `coversSeq + 2`, not
+  `coversSeq + 1`. A verifier must locate the signed entry by `coversSeq`
+  itself, never by assuming a fixed offset from the `chainHeadSigned` entry's
+  own position.
 - `detail.digest` — the SHA-256 of that entry's stored line, lowercase hex.
   This is the same value a verifier already computes while checking the
   hash chain: it is exactly what the *next* entry's `prev` would be,
