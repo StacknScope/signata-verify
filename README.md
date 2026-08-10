@@ -310,7 +310,7 @@ So a verifier accepts unchained entries *before* the chain begins and rejects th
 
 Every integrity mechanism has edges. Here are this one's, stated plainly rather than buried.
 
-**Edits to the newest entry are not detectable.** The chain protects an entry by way of the entry that follows it, so the most recent line, which nothing points to yet, is unprotected. The verifier says so in its own output every time it succeeds. Closing this gap needs a signed or off-machine-published chain head. Both are planned. Neither has shipped.
+**Edits to the newest entry are not detectable by the hash chain alone.** The chain protects an entry by way of the entry that follows it, so the most recent line, which nothing points to yet, is unprotected. The verifier says so in its own output every time it succeeds. [Signing the chain head](#signing-the-chain-head) narrows this gap for whatever Signata has actually signed; it does not remove it.
 
 **A wholesale rebuild is not detectable.** Someone who understands this format can delete the log and construct a fresh, internally consistent chain from nothing. Catching that requires an anchor outside the attacker's reach: a published chain head, or a signature from hardware they can't extract keys from. On-device hashing alone can't do it.
 
@@ -319,6 +319,69 @@ Every integrity mechanism has edges. Here are this one's, stated plainly rather 
 **A valid chain doesn't authenticate origin.** Verification confirms internal consistency. It does not establish which Mac produced the file or who was sitting at it.
 
 What the chain does buy you is real, and worth being accurate about: casual editing, accidental corruption, selective deletion and reordering all become detectable, and the cost of a convincing forgery goes up substantially. That's the claim. It is not a defense against a determined, well-resourced adversary, and it shouldn't be described as one.
+
+---
+
+## Signing the chain head
+
+The gap just above — the newest entry has nothing pointing at it yet — has one narrower defense. Signata can sign that entry with a key generated inside a Secure Enclave, which never leaves it: not to a backup, not to iCloud, not to anywhere an attacker who has the log could also reach the key.
+
+Signing writes two more kinds into the same chain:
+
+| `kind` | Meaning |
+|---|---|
+| `signingKeyIntroduced` | The public key Signata will sign with, recorded once |
+| `chainHeadSigned` | The chain head — the newest entry, at the time — signed with it |
+
+They're ordinary chained entries — same `seq`, same `prev` — so `verify-signata-log.py` reads a log containing them with no changes at all. It does check one further thing about them, with no cryptography: that a `chainHeadSigned` entry's `keyID` was actually introduced earlier in the same log. That is bookkeeping, not a signature check, and it's the one sample here that fails differently from the others:
+
+```bash
+python3 verify-signata-log.py samples/head-key-not-introduced.jsonl
+```
+
+```
+Chain intact (1-2), but entry 2 (chainHeadSigned) names keyID 'deadbeefdeadbeef', which no earlier signingKeyIntroduced entry in this log introduces.
+```
+
+❌ Exit `1`. The hash links are all fine — nothing about `prev` disagrees with anything. What's wrong is that this entry claims a key that this log never recorded introducing, which is exactly the kind of edit the newest entry is otherwise defenseless against.
+
+Actually checking the signature needs ECDSA P-256, which the Python standard library doesn't have, so that's a second, separate tool:
+
+```bash
+./verify-signata-head.sh samples/head-valid.txt
+```
+
+```
+VALID: the chain head is signed by the key introduced at entry 1.
+  covers:  entry 50 (digest c8f9a2d4b6e13570a9c4d8f2b7e6013584a9c2f7b0e4d81963a5c7e2f8b04d19)
+  keyID:   5412aae8c09494a1
+```
+
+And the property that matters most: a signature is bound to the position it covers, not just the content, so a genuine signature can't be relabelled onto a different entry.
+
+```bash
+./verify-signata-head.sh samples/head-moved.txt
+```
+
+```
+INVALID: the signature does not verify against the key in force at entry 51 (keyID 5412aae8c09494a1).
+```
+
+❌ Same signature, same digest, claimed for a different `seq`. It doesn't verify, because the position is signed along with the digest — see [the signing payload](docs/event-log-format.md#the-signing-payload) for exactly how.
+
+The third failure is a key that's simply never in the log at all:
+
+```bash
+./verify-signata-head.sh samples/head-wrong-key.txt
+```
+
+```
+INVALID: entry 51 names keyID b7401bf3fb724353, which no signingKeyIntroduced entry at or before that position introduces.
+```
+
+**This needs OpenSSL 3**, same as the license verifier, and for the same reason — `brew install openssl@3` if `openssl version` doesn't already say `OpenSSL 3`.
+
+Full mechanics — the exact signing payload, why the key is looked up by position and not just by name, and what this does and does not close — are in [`docs/event-log-format.md#chain-head-anchoring`](docs/event-log-format.md#chain-head-anchoring).
 
 ---
 
@@ -372,12 +435,17 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/crash-loop.jsonl`](samples/crash-loop.jsonl) | An intact log with three sessions in a row, none of them closed. |
 | [`samples/closed-session.jsonl`](samples/closed-session.jsonl) | The same crash loop, ending in a clean shutdown. Reports the history, not the ending. |
 | [`samples/one-earlier.jsonl`](samples/one-earlier.jsonl) | A closed final session with exactly one abandoned run behind it — the singular count, on its own. |
+| [`samples/head-key-not-introduced.jsonl`](samples/head-key-not-introduced.jsonl) | An intact chain whose `chainHeadSigned` entry names a key nothing ever introduced. |
+| [`verify-signata-head.sh`](verify-signata-head.sh) | The chain-head signature verifier. Needs OpenSSL 3. |
+| [`samples/head-valid.txt`](samples/head-valid.txt) | A chain head, signed by a key the same excerpt introduces. |
+| [`samples/head-moved.txt`](samples/head-moved.txt) | The same signature, relabelled as covering a different `seq`. |
+| [`samples/head-wrong-key.txt`](samples/head-wrong-key.txt) | A head naming a `keyID` that excerpt never introduces. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
 | [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |
 | [`samples/sample-key.*`](samples/) | The throwaway keypair those were signed with, both halves. |
 
-Every push runs both verifiers against all of the samples and checks they produce the exact output printed above, so this README can't quietly drift out of step with the tools.
+Every push runs all three verifiers against all of the samples and checks they produce the exact output printed above, so this README can't quietly drift out of step with the tools.
 
 ---
 

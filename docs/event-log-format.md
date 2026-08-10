@@ -1,12 +1,12 @@
 # Signata Event Log Format
 
-**Version 2. Status: stable as of 2026-08-08.**
+**Version 2.1. Status: stable as of 2026-08-09.**
 
-Version 2 is additive over version 1: it names further `kind` values and one
-optional field, and changes nothing about `seq`, `prev`, or how a line is
-hashed. A verifier written against version 1 verifies a version 2 log
-correctly and reports the same verdict about its integrity. See
-[Versioning](#versioning).
+Version 2 is additive over version 1, and version 2.1 is additive over
+version 2: each names further `kind` values and optional fields, and none of
+them change anything about `seq`, `prev`, or how a line is hashed. A verifier
+written against version 1 verifies a version 2.1 log correctly and reports
+the same verdict about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
 to implement an independent verifier. A reference implementation ships in
@@ -81,6 +81,19 @@ cannot read your history" and "you have no history" would render the same. It
 is written before anything else at launch, and its `detail.outcome` is
 `unreadable`.
 
+**What happened to the chain itself.** Added in version 2.1. Signata can sign
+the newest entry in its own chain, closing part of the gap described in
+[What the chain does and does not prove](#what-the-chain-does-and-does-not-prove):
+
+| `kind` | Meaning |
+| --- | --- |
+| `signingKeyIntroduced` | The public key Signata will sign chain heads with was recorded |
+| `chainHeadSigned` | The chain head — the newest entry at the time — was signed |
+
+Both are ordinary chained entries, with an ordinary `seq` and `prev` like any
+other. Full mechanics, including the exact bytes a signature covers, are in
+[Chain-head anchoring](#chain-head-anchoring) below.
+
 **A verifier that does not recognise a kind must still verify the chain.**
 These are ordinary chained entries with ordinary `seq` and `prev` fields. A
 reader that has never heard of `entitlementChanged` still hashes the line and
@@ -97,11 +110,14 @@ optional and every member is a string.
 | Field | Meaning | Values |
 | --- | --- | --- |
 | `setting` | Stable identifier for the setting that changed | the twelve identifiers below |
-| `from` | Previous value | `on`, `off`, or a number as a string |
-| `to` | New value | `on`, `off`, a number as a string, `reconfigured`, or one of `trial`, `licensed`, `expired` |
+| `from` | Previous value — except on `chainHeadSigned`, see below | `on`, `off`, a number as a string, or (on `chainHeadSigned`) a `seq` as a decimal string |
+| `to` | New value — except on `signingKeyIntroduced`, see below | `on`, `off`, a number as a string, `reconfigured`, one of `trial`/`licensed`/`expired`, or (on `signingKeyIntroduced`) a DER public key as lowercase hex |
 | `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
 | `sessionID` | Ties a session start to its end | opaque string, unique per run |
 | `outcome` | Result of an attempted action | `clean`, `unclean`, `unknown`, `unreadable` |
+| `digest` | SHA-256 of the chain entry a signed head covers | 64-character lowercase hex |
+| `signature` | The signature over the signing payload (see below) | DER-encoded ECDSA, lowercase hex |
+| `keyID` | Identifies the signing key involved — names it, is not it | 16-character lowercase hex |
 
 Two rules a verifier can rely on:
 
@@ -164,6 +180,22 @@ does not touch its stored credentials. Only reconfiguration is redacted.
 `entitlementChanged` carries `to` as one of `trial`, `licensed` or `expired`,
 and `cause` as `entitlement` — attributed to the licence rather than to a
 person, because nobody chose it and a reader must not infer that anyone did.
+
+### `from` on `chainHeadSigned`, and `to` on `signingKeyIntroduced`
+
+Both of these are reused fields carrying something other than a before/after
+value, and both are worth being explicit about, the same way `to:
+"reconfigured"` above is.
+
+On `chainHeadSigned`, `from` is not a previous value — it is the `seq` of the
+chain entry the signature covers, as a decimal string. On
+`signingKeyIntroduced`, `to` is not a new value — it is the introduced public
+key itself, DER-encoded, lowercase hex. Neither kind has a genuine
+"previous"/"new" pair to record; both fields were reused rather than given
+dedicated names, because the alternative — a `detail` object whose meaning
+depends on more than `kind` alone, or a proliferation of single-use field
+names — was judged worse. A verifier should not read either as a change of
+state the way it would for `settingChanged`.
 
 ### Reserved `outcome` values
 
@@ -310,6 +342,166 @@ if earlier > 0:
     note the count of earlier sessions that never closed
 ```
 
+### Head-key provenance, checked without cryptography
+
+`verify-signata-log.py` runs one further check, also only once the hash
+chain has verified, and it needs no cryptography at all — it is bookkeeping
+over the log's own structure:
+
+```
+introduced = {}
+for each parsed entry, in order:
+    if kind == "signingKeyIntroduced" and detail.keyID is a string:
+        introduced.add(detail.keyID)
+    if kind == "chainHeadSigned":
+        if detail.keyID not in introduced: BROKEN — names a key never introduced earlier in this log
+```
+
+This is deliberately narrow. It cannot tell you a signature is genuine —
+that needs `verify-signata-head.sh`, described in
+[Chain-head anchoring](#chain-head-anchoring) below — and it does not check
+that `detail.digest` correctly names the entry at `detail.from`. What it
+does check is whether a `chainHeadSigned` entry's `keyID` corresponds to any
+`signingKeyIntroduced` entry earlier in the same file. That is worth having
+on its own: the newest entry in a log is otherwise unprotected by the hash
+chain — nothing links to it yet — so an attacker editing it to claim a
+different signing key changes no hash link at all. This check is one of the
+few things here that still notices that specific edit, with no OpenSSL and
+no key material required. A clean result from it means "this log is not
+naming a signing key it never recorded introducing," nothing stronger.
+
+A verifier that predates version 2.1, or one that chooses not to implement
+this check, still verifies the hash chain of a log containing these entries
+correctly — this is an additional check on top of chain integrity, not a
+part of it, and a verifier that skips it is not thereby getting chain
+verification wrong.
+
+## Chain-head anchoring
+
+Version 2.1 adds a second, narrower layer on top of the hash chain: signing
+the newest entry itself, rather than only linking forward from it.
+
+### `signingKeyIntroduced`
+
+Before Signata signs anything, it writes one of these, carrying the public
+key it will sign with:
+
+- `detail.to` — the public key, DER-encoded (X.509 SubjectPublicKeyInfo,
+  ECDSA P-256 — the same encoding `openssl ec -pubout -outform DER` and
+  CryptoKit's `P256.Signing.PublicKey.derRepresentation` both produce),
+  lowercase hex.
+- `detail.keyID` — the first 16 lowercase hex characters of the SHA-256
+  digest of those DER bytes. It names the key; it is not key material, and
+  nothing about it lets a reader recover the key.
+
+The key is generated inside, and never leaves, a Secure Enclave. This entry
+is the only place a verifier — or Signata itself, on a later run — can read
+the public key from; there is nowhere else it is published.
+
+### `chainHeadSigned`
+
+Written once a head is signed. Carries:
+
+- `detail.from` — the `seq` of the chain entry the signature covers, as a
+  decimal string. This is *not* necessarily the `seq` of the
+  `chainHeadSigned` entry itself, which is the next chain position after
+  whatever it signed.
+- `detail.digest` — the SHA-256 of that entry's stored line, lowercase hex.
+  This is the same value a verifier already computes while checking the
+  hash chain: it is exactly what the *next* entry's `prev` would be,
+  computed one entry earlier than that next entry exists.
+- `detail.signature` — the signature, DER-encoded ECDSA, lowercase hex.
+- `detail.keyID` — which introduced key produced it.
+
+### The signing payload
+
+The signature covers this exact byte string, with `$SEQ` standing for the
+decimal `seq` from `detail.from` and `$DIGEST` for the 64-character
+lowercase-hex value of `detail.digest`:
+
+```
+signata-chain-head:v1:$SEQ:$DIGEST
+```
+
+Built by literal concatenation — `"signata-chain-head:v1:" + seq + ":" +
+digest` — never by re-encoding either value through JSON or anything else.
+
+The position is inside the signed content on purpose: signing the digest
+alone would produce a signature that stays valid if lifted onto a different
+`seq`, which is a forgery this format would otherwise not see. The `:`
+delimiters are unambiguous by construction rather than by convention: a
+decimal `seq` can never itself contain `:`, so no `(seq, digest)` pair can
+be mistaken for a different one, regardless of what characters `digest`
+happens to contain.
+
+### Verifying a signature
+
+This needs ECDSA P-256, which the Python standard library does not provide,
+so it is a separate tool: [`verify-signata-head.sh`](../verify-signata-head.sh),
+which shells out to OpenSSL 3 the same way
+[`verify-signata-license.sh`](../verify-signata-license.sh) does, and for
+the same reason.
+
+```bash
+./verify-signata-head.sh security-events.jsonl
+```
+
+It finds the newest `chainHeadSigned` entry in the log, then the key to
+check it against: the `signingKeyIntroduced` entry whose `detail.keyID`
+matches the head's `detail.keyID`, among those at or before the head's own
+`seq` in the file, preferring the newest such match. It rebuilds that key's
+SPKI PEM from the hex DER in `detail.to`, reconstructs the signing payload
+from `detail.from` and `detail.digest`, and checks the signature in
+`detail.signature` against it with OpenSSL.
+
+**A signature that verifies against a key introduced later in the file is a
+failure, not a pass.** That key was not the one in force when the head was
+signed, whatever order the file happens to be in today. Accepting it would
+let an attacker who has since introduced a key of their own retroactively
+"verify" a head they forged, which defeats the entire point of binding the
+signature to a specific key in the first place.
+
+If no `signingKeyIntroduced` entry matches, at or before that position, the
+head cannot be verified, and the tool says so — it does not fall back to
+treating some other key as good enough.
+
+### What this does and does not close
+
+**The rest of the chain needs nothing new.** `chainHeadSigned` and
+`signingKeyIntroduced` are ordinary chained entries — same `seq`, same
+`prev`, hashed the same way as any other entry. `verify-signata-log.py`
+verifies a log containing them with no changes and no added dependency, and
+it does not check the signature itself: it was never able to, and remains
+exactly as capable as it was before this section existed.
+
+**It closes part of "edits to the newest entry," not all of it.** A verified
+head signature proves that whichever entry it covers had the digest it
+claims, at the time of signing, under the key it names. It says nothing
+about any entry Signata has not yet signed — including, ordinarily, the
+entry that is newest *right now* — and a log that was never signed, or one
+whose signed entries were stripped back out, is exactly as unprotected here
+as it always was.
+
+**It does not close a wholesale rebuild.** An attacker with full control of
+the file can introduce their own key with their own `signingKeyIntroduced`
+entry and sign their own forged head with it; nothing inside the file
+distinguishes that from a genuine key introduction, because the file is the
+only place either kind of key is recorded. What signing buys is narrower:
+it makes it impossible to *silently* swap out the key for an already-signed
+head — see [Head-key provenance](#head-key-provenance-checked-without-cryptography)
+above for the one non-cryptographic check this format offers on that
+front — and it means an attacker cannot forge a signature under the *real*
+key at all, because that key never leaves the Enclave it was generated in.
+
+**The off-machine-published head is a different, unrelated artifact.**
+Signata can also publish a one-line summary of the current head —
+`Signata chain head — seq N — digest — timestamp` — to a delivery channel
+the user already has configured, so a copy exists somewhere this file
+cannot be edited from. That line carries no signature and no key material by
+design, so that a channel used for alerts does not also leak event content.
+Nothing here or in `verify-signata-head.sh` checks it against anything; it
+is a human-readable receipt, not an input to this tool.
+
 ## What the chain does and does not prove
 
 **Detects:** editing any entry other than the newest, deleting entries,
@@ -318,9 +510,13 @@ reordering entries, truncation followed by forged appends, and any entry whose
 
 **Does not detect:**
 
-- **Edits to the newest entry.** Nothing links to it yet. Closing this requires
-  a signed or off-machine-published chain head; both are planned, neither has
-  shipped.
+- **Edits to the newest entry.** Nothing links to it yet, and the hash chain
+  alone still cannot see an edit here — that has not changed. Version 2.1
+  adds a narrower defense against it, a chain head signed on-device with a
+  key that cannot be exported; see
+  [Chain-head anchoring](#chain-head-anchoring). It only covers what was
+  actually signed, so a chain that was never signed, or one whose signed
+  entries were later stripped back out, is back to exactly this limitation.
 - **A wholesale rebuild.** An attacker who understands this format can delete
   the log and construct a fresh valid chain. Detecting that requires an anchor
   the attacker cannot rewrite — a published chain head or a Secure Enclave
@@ -338,19 +534,38 @@ adversary, and it should never be described as one.
 ./verify-signata-log.py ~/Library/Containers/com.stacknscope.Signata/Data/Library/Application\ Support/Signata/security-events.jsonl
 ```
 
-Exit codes: `0` intact or pre-chain only, `1` broken or entries missing, `2`
+Exit codes: `0` intact or pre-chain only, `1` broken, entries missing, or a
+`chainHeadSigned` entry names a key never introduced earlier in the log, `2`
 log unreadable. An unterminated session is exit `0` with an extra line.
 
 Sample logs that exercise the intact, tampered, missing-entry,
-unterminated-session and multiple-unterminated-session paths are in
-[`samples/`](../samples), and the [README](../README.md) walks through
-running them.
+unterminated-session, multiple-unterminated-session and unintroduced-key
+paths are in [`samples/`](../samples), and the [README](../README.md) walks
+through running them.
+
+Checking a signed head's cryptography is a separate tool,
+[`verify-signata-head.sh`](../verify-signata-head.sh); see
+[Chain-head anchoring](#chain-head-anchoring).
 
 ## Versioning
 
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.1 (2026-08-09).** Added `chainHeadSigned` and
+`signingKeyIntroduced`, and the `digest`, `signature` and `keyID` detail
+fields they use. Nothing about `seq`, `prev`, hashing or the chain
+verification algorithm changed, and no previously specified entry's bytes
+changed. A verifier written against version 2 or version 1 reads a version
+2.1 log and reports the same verdict about its integrity; it simply does not
+name the two new kinds. `verify-signata-log.py` additionally performs the
+non-cryptographic head-key-provenance check described above; a verifier that
+does not implement that check still verifies the chain itself correctly —
+see [Head-key provenance](#head-key-provenance-checked-without-cryptography).
+Verifying the signature itself needs ECDSA P-256, which the Python standard
+library does not have, so that part ships as a separate tool,
+[`verify-signata-head.sh`](../verify-signata-head.sh).
 
 **Version 2 (2026-08-08).** Added the seven configuration and lifecycle kinds,
 and the optional `detail` object. Nothing about `seq`, `prev`, hashing or the

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+#
+# Checks the head verifier against the sample heads and asserts the exact
+# output docs/event-log-format.md documents. Same reasoning as
+# test-license-samples.sh: a document that quotes output nobody checks goes
+# stale silently.
+#
+# Usage: ./test-head-samples.sh
+
+set -u
+cd "$(dirname "$0")"
+
+VERIFY="./verify-signata-head.sh"
+failures=0
+
+check() {
+    local label="$1" want_code="$2" want_line="$3"; shift 3
+
+    local output code first_line
+    output="$("$@" 2>&1)"
+    code=$?
+    first_line="$(printf '%s\n' "$output" | head -1)"
+
+    if [ "$code" != "$want_code" ]; then
+        echo "FAIL $label: exit code $code, expected $want_code"
+        failures=$((failures + 1))
+        return
+    fi
+
+    if [ "$first_line" != "$want_line" ]; then
+        echo "FAIL $label: output did not match"
+        echo "  expected: $want_line"
+        echo "  actual:   $first_line"
+        failures=$((failures + 1))
+        return
+    fi
+
+    echo "ok   $label -> $first_line"
+}
+
+check "valid" 0 \
+    "VALID: the chain head is signed by the key introduced at entry 1." \
+    $VERIFY samples/head-valid.txt
+
+# The same signature and digest, relabelled as covering a different seq. The
+# signing payload binds the position into the signed bytes for exactly this
+# reason: a valid signature must not be liftable to a different entry.
+check "moved" 1 \
+    "INVALID: the signature does not verify against the key in force at entry 51 (keyID 5412aae8c09494a1)." \
+    $VERIFY samples/head-moved.txt
+
+# The signature and digest are genuine, but the entry names a keyID no
+# signingKeyIntroduced entry in the log introduces. The tool never falls
+# back to "close enough" -- it refuses before it would even reach OpenSSL.
+check "wrong key" 1 \
+    'INVALID: entry 51 names keyID b7401bf3fb724353, which no signingKeyIntroduced entry at or before that position introduces.' \
+    $VERIFY samples/head-wrong-key.txt
+
+# Reading from stdin, same as the license verifier supports.
+check "stdin" 0 \
+    "VALID: the chain head is signed by the key introduced at entry 1." \
+    sh -c "cat samples/head-valid.txt | $VERIFY -"
+
+# A log with no chainHeadSigned entry at all is not a verdict about a forged
+# head -- there is nothing here to verify, one way or the other. Exit 2,
+# matching the "could not read" family rather than "INVALID".
+check "no head in log" 2 \
+    "Could not verify: no chainHeadSigned entry found in this log." \
+    $VERIFY samples/intact.jsonl
+
+# A path that does not exist is a read failure, not a verdict about a head.
+check "missing file" 2 \
+    'Could not read log: "samples/does-not-exist.txt" is not a readable file.' \
+    $VERIFY samples/does-not-exist.txt
+
+if [ "$failures" != 0 ]; then
+    echo
+    echo "$failures check(s) failed"
+    exit 1
+fi
+
+echo
+echo "All checks passed."

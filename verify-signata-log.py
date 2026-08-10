@@ -10,8 +10,19 @@ Usage:
 
 Exit codes:
     0  chain intact, or the log predates chaining
-    1  chain broken, or entries are missing
+    1  chain broken, entries are missing, or a chainHeadSigned entry names a
+       signing key this log never introduces
     2  the log could not be read
+
+A chainHeadSigned entry carries an ECDSA signature, and checking that
+signature needs cryptography this file deliberately does not have -- see
+verify-signata-head.sh. What this file does check, with no cryptography at
+all, is whether the key a chainHeadSigned entry names was ever introduced
+earlier in the same log by a signingKeyIntroduced entry. That is bookkeeping
+over the log's own structure, not a signature check, but it is enough to
+notice one otherwise-invisible edit: the newest entry in a log is not yet
+protected by any hash link, so swapping which key it claims to be signed by
+changes no `prev` anywhere.
 
 A log that ends while Signata was still running is reported as an extra line
 and still exits 0. That is a finding about the recording, not about the chain.
@@ -136,6 +147,45 @@ def describe_open_sessions(still_open, final_open):
     return "\n".join(lines) if lines else None
 
 
+def broken_head_key_reference(records):
+    """The first `chainHeadSigned` entry whose `keyID` is not backed by an
+    earlier `signingKeyIntroduced` entry in this file, as `(seq, key_id)`;
+    `None` if every one is accounted for.
+
+    Purely referential -- no cryptography, and no relation to whether any
+    signature is genuine. It walks the entries in file order, remembering
+    every keyID a `signingKeyIntroduced` entry has introduced so far, and
+    checks each `chainHeadSigned` entry's `keyID` against that memory at the
+    moment it is reached. A `signingKeyIntroduced` entry appearing later in
+    the file does not count, even if its keyID matches -- "earlier" means
+    earlier in this walk, which is the same rule the head-signature verifier
+    itself enforces (verify-signata-head.sh), just without any crypto behind
+    it here.
+
+    Only called once the hash chain itself has verified intact: a broken
+    chain is the bigger finding, and entries in a broken chain cannot be
+    trusted to say anything about key provenance either.
+    """
+    introduced = set()
+
+    for record in records:
+        kind = record.get("kind")
+        detail = record.get("detail")
+        if not isinstance(detail, dict):
+            detail = {}
+
+        if kind == "signingKeyIntroduced":
+            key_id = detail.get("keyID")
+            if isinstance(key_id, str):
+                introduced.add(key_id)
+        elif kind == "chainHeadSigned":
+            key_id = detail.get("keyID")
+            if not isinstance(key_id, str) or key_id not in introduced:
+                return record.get("seq"), key_id
+
+    return None
+
+
 def verify(lines):
     """Return (exit_code, human_readable_verdict)."""
     entries = [line for line in lines if line.strip()]
@@ -185,6 +235,21 @@ def verify(lines):
         if pre_chain:
             return 0, f"Chain not started: {pre_chain} entries predate tamper-evident logging"
         return 0, "No events"
+
+    # Checked before anything else once the hash chain itself is intact: a
+    # chainHeadSigned entry naming a key this log never recorded introducing
+    # is a finding as real as a broken hash link, even though no `prev`
+    # anywhere disagrees with anything. See broken_head_key_reference()'s
+    # docstring for what this does and does not prove.
+    head_key_problem = broken_head_key_reference(records)
+    if head_key_problem is not None:
+        seq, key_id = head_key_problem
+        named = f"keyID {key_id!r}" if isinstance(key_id, str) else "no keyID"
+        return 1, (
+            f"Chain intact ({first_seq}-{previous_seq}), but entry {seq} "
+            f"(chainHeadSigned) names {named}, which no earlier "
+            "signingKeyIntroduced entry in this log introduces."
+        )
 
     verdict = f"Chain intact: {chained} entries verified ({first_seq}-{previous_seq})"
     if pre_chain:

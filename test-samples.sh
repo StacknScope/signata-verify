@@ -50,6 +50,14 @@ check crash-loop.jsonl    0 "Chain intact: 7 entries verified (1-7)"
 check closed-session.jsonl 0 "Chain intact: 8 entries verified (1-8)"
 check one-earlier.jsonl   0 "Chain intact: 5 entries verified (1-5)"
 
+# The hash chain here is fully intact -- every prev matches. What's wrong is
+# structural, not cryptographic: the chainHeadSigned entry names a keyID no
+# signingKeyIntroduced entry ever introduced. Checkable with no OpenSSL and
+# no key material, and one of the few things that still notices an edit to
+# the otherwise-unprotected newest entry's claimed signing key.
+check head-key-not-introduced.jsonl 1 \
+    "Chain intact (1-2), but entry 2 (chainHeadSigned) names keyID 'deadbeefdeadbeef', which no earlier signingKeyIntroduced entry in this log introduces."
+
 # The intact log must also carry the caveat about the newest entry. It is the
 # one limitation a reader is most likely to miss, so the tool states it every
 # time it succeeds, and that should not regress quietly either.

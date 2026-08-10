@@ -38,3 +38,19 @@ jobs:
 
       - name: Verify the sample licenses
         run: ./test-license-samples.sh
+
+  verify-heads:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same OpenSSL-3 requirement as verify-licenses, and the same reason:
+      # LibreSSL is what a stock Mac ships, and this is the one dependency
+      # this repository allows itself, for cryptography the standard library
+      # does not have. Documented in docs/event-log-format.md.
+      - name: Confirm OpenSSL 3 is present
+        run: openssl version | grep -q '^OpenSSL 3'
+
+      - name: Verify the sample chain heads
+        run: ./test-head-samples.sh
