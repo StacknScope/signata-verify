@@ -1,11 +1,11 @@
 # Signata Event Log Format
 
-**Version 2.2. Status: stable as of 2026-08-10.**
+**Version 2.3. Status: stable as of 2026-08-11.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
 about `seq`, `prev`, or how a line is hashed. A verifier written against
-version 1 verifies a version 2.2 log correctly and reports the same verdict
+version 1 verifies a version 2.3 log correctly and reports the same verdict
 about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
@@ -73,6 +73,7 @@ entry rather than merely leaving a gap:
 | `sessionEnded` | Signata stopped running, gracefully |
 | `entitlementChanged` | The licence state changed — a trial ended, a licence was activated |
 | `logReadFailed` | This log existed at launch but could not be read |
+| `logWriteFailed` | One or more writes to this log reported failure during an earlier run — **added in version 2.3** |
 
 `logReadFailed` deserves a word, because its absence would be the misleading
 case. A failed read and an empty log look identical to a program asking "what
@@ -80,6 +81,16 @@ history is there?" — nothing comes back either way. Without this entry, "I
 cannot read your history" and "you have no history" would render the same. It
 is written before anything else at launch, and its `detail.outcome` is
 `unreadable`.
+
+`logWriteFailed` is its mirror image, added in version 2.3, and it is written
+at the **next** launch rather than at the moment of failure — an entry saying
+"this log could not be written" cannot be written to the log that has just
+refused a write. It names the run whose writes failed, how many failed, when
+the first and last of them did, and the kind of the last one. Its
+`detail.outcome` is `unwritable`. The full definition, and the rule a verifier
+author must follow on meeting one, are in [Failed writes](#failed-writes) —
+read that rule before treating one of these entries as an explanation for
+anything.
 
 **What happened to the chain itself.** Added in version 2.1, and **not yet
 written by any Signata release** — see the note at the head of
@@ -130,8 +141,12 @@ optional and every member is a string.
 | `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
 | `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
 | `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
-| `sessionID` | Ties a session start to its end | opaque string, unique per run |
-| `outcome` | Result of an attempted action | `clean`, `unclean`, `unknown`, `unreadable`, or — on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable` |
+| `sessionID` | Ties a session start to its end; on `logWriteFailed`, names the earlier run the entry is about and ties nothing | opaque string, unique per run |
+| `outcome` | Result of an attempted action | `clean`, `unclean`, `incomplete`, `unknown`, `unreadable`, `unwritable`, or — on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable` |
+| `failureCount` | On `logWriteFailed`, how many writes reported failure in the run it names | a decimal string |
+| `firstFailureAt` | On `logWriteFailed`, when the first of those writes failed | ISO-8601 string |
+| `lastFailureAt` | On `logWriteFailed`, when the last of them failed | ISO-8601 string |
+| `lastFailureKind` | On `logWriteFailed`, the `kind` of the entry whose write failed last | one of the `kind` values above |
 | `digest` | SHA-256 of the chain entry a signed head covers | 64-character lowercase hex |
 | `signature` | The signature over the signing payload (see below) | DER-encoded ECDSA, lowercase hex |
 | `keyID` | Identifies the signing key involved — names it, is not it | 16-character lowercase hex |
@@ -398,13 +413,27 @@ write is reported out of band — a row in the app's diagnostics, and an alert
 to the owner's own channel — because an entry saying "the log could not be
 written" cannot be written to the log that just refused a write. So the owner
 of a running Mac has a chance of learning that something was lost. Someone
-handed the file afterwards does not: **nothing inside the file records that
-anything is missing from it.**
+handed the file afterwards ordinarily does not.
 
-That is what makes the absence of an entry prove nothing from the file alone.
-A transient I/O failure at the moment of a refused challenge drops the single
-most valuable line this feature produces, and the file that results is
-byte-for-byte indistinguishable from one in which nobody was ever challenged.
+**Ordinarily, and no longer always.** Versions of this document before 2.3
+said flatly that *"nothing inside the file records that anything is missing
+from it."* That is now too strong, and it is narrowed here rather than
+deleted. A `logWriteFailed` entry — written at the *next* launch, never at
+the moment of failure — can record that a run's writes failed, how many, and
+the kind of the last one. It is itself best effort: it needs a later launch
+that can write, and it needs the failure to have been remembered by a process
+that may not have survived to remember it. See
+[Failed writes](#failed-writes).
+
+**The conclusion is unchanged: the absence of an entry proves nothing from the
+file alone.** A transient I/O failure at the moment of a refused challenge
+drops the single most valuable line this feature produces, and unless a later
+launch manages to say so, the file that results is byte-for-byte
+indistinguishable from one in which nobody was ever challenged. Even when a
+`logWriteFailed` entry does land, it records that an entry of that kind was
+lost at that time and never what it would have said: *"a challenge entry was
+lost"* is a great deal weaker than *"someone tried to stop Signata at 03:14
+and could not."*
 
 This is the same limit that already applies to `sessionEnded` — see
 [Sessions](#sessions) — stated here explicitly because a reader meeting a
@@ -473,16 +502,220 @@ it, and that history does not stop being true because the file happens to end
 tidily. Reporting the count only when the headline fires hides it on precisely
 the logs where it is the only thing left to say.
 
-Signata itself makes the same observation from the other side. It writes a
-marker at launch and clears it at graceful termination, so a marker still
-present at the next launch means the previous run ended uncleanly — recorded
-as `outcome: unclean` on the next `sessionStarted`, along with the last `seq`
-that run reached in `from`.
+Signata itself makes the same observation from the other side, and records
+what it concludes as `detail.outcome` on the next launch's `sessionStarted`,
+along with the last `seq` the previous run reached in `detail.from`.
+
+**How it reaches that conclusion was described wrongly here, and the
+description is corrected rather than removed.** Every version of this document
+before 2.3 said that Signata *"writes a marker at launch and clears it at
+graceful termination, so a marker still present at the next launch means the
+previous run ended uncleanly."* **The clearing half was true when it was
+written for version 2, and stopped being true a day later, at version 2.1.**
+Clearing the marker made a clean verdict unreachable: with no marker, the next
+launch concluded there had been no previous run at all, so every graceful quit
+reported as `unknown` and was indistinguishable from a first-ever launch. The
+fix was to stop clearing it. Signata has not cleared it since, and this
+sentence has described a replaced mechanism ever since.
+
+What is actually true: **the marker means "a run started", not "a run is still
+going", and the verdict comes from looking that marker up among the
+`sessionEnded` identifiers in the log itself** — the same pairing this section
+already asks a verifier to perform, performed by Signata over its own file.
+The marker is overwritten at each launch and is never cleared. The order of
+decision, which matters because more than one of these can be true at once:
+
+1. **No marker at all** — no previous run is known. `outcome: unknown`.
+2. **The log could not be read** — see
+   [`logReadFailed`](#event-kinds). `outcome: unreadable`, and deliberately
+   **no `from`**, because the sequence number would have come from the read
+   that failed.
+3. **The marker's identifier appears among the log's `sessionEnded`
+   entries** — the previous run signed off. `outcome: clean`.
+4. **Otherwise** — the previous run started and never signed off.
+   `outcome: unclean`.
+
+This is corrected rather than quietly deleted for the same reason the
+[`refused` correction](#reserved-outcome-values) is: an implementer who took
+the old sentence at face value would test for the marker's *presence* and
+would build the wrong logic, with a graceful quit and a force quit confusing
+themselves for each other. It changes nothing about the verification
+algorithm — a verifier reads only the log and never sees the marker — but the
+document was describing a mechanism that had been replaced.
+
+Version 2.3 adds a fifth possibility between steps 3 and 4, `incomplete`, for
+the case where the previous run's `sessionEnded` write was attempted and
+reported failure. It is specified in [Failed writes](#failed-writes), together
+with the rule that neither it nor a `logWriteFailed` entry may soften anything
+this section requires a verifier to report.
 
 This is the honest limit of any in-process design: a program that is not
 executing cannot record its own death. An attacker who force-quits Signata
 and never lets it run again leaves a log ending in an open session, and that
 open session is the whole of the evidence.
+
+## Failed writes
+
+Version 2.3. Signata's appends to this log can fail — a full volume, a
+permissions change, a transient I/O error — and when one does the entry is
+gone, nothing retries it, and nothing later recovers what it would have said.
+Versions before 2.3 had no vocabulary for recording that *inside* the file,
+for the reason
+[Challenge entries are best effort](#challenge-entries-are-best-effort)
+gives: an entry saying "this log could not be written" cannot be written to
+the log that has just refused a write.
+
+Version 2.3 adds vocabulary for saying it at the **next launch** instead, in a
+new process, opening a file that may since have become writable. Two
+additions, answering two different questions:
+
+- **`logWriteFailed`**, a new kind — *which* writes were lost from an earlier
+  run, how many, and when.
+- **`incomplete`**, a new `sessionStarted` `outcome` — what the *absence* of a
+  `sessionEnded` means, in the case where its write is known to have been
+  attempted and to have reported failure.
+
+Neither replaces the other, and the reasons are worth stating, because a
+reader could reasonably expect one of them to have been enough.
+
+**Why the outcome token alone would not do.** `incomplete` can only ever
+describe the sign-off write, because the sign-off is the only lost write that
+changes what the log says about a session. But the loss that matters most is a
+dropped `authorizationChallenged` entry — *"someone tried to stop Signata at
+03:14 and could not"* — which changes no session verdict, and under a
+token-only design would leave no trace in the log at all. A `logWriteFailed`
+entry is the only place that fact can ever land in this file.
+
+**Why the kind alone would not do.** The next launch's `sessionStarted` entry
+has to carry *some* outcome, and without `incomplete` the only available one
+is `unclean` — a force quit that did not happen. A companion entry sitting
+beside a `sessionStarted` that still claims `unclean` leaves the wrong claim
+in the log and asks every reader to correct it from context. `incomplete`
+exists so that the entry making the claim is the entry that gets it right.
+
+**Neither is folded into `unknown`, and that is deliberate.** `unknown`
+already means *no previous run is known* — see [Sessions](#sessions). Folding "we know
+the record is incomplete" into the same token as "we never knew" would make
+two genuinely different facts render identically to every reader, human and
+machine, which is the confusion this format has repeatedly spent versions
+undoing.
+
+### The `logWriteFailed` entry
+
+An ordinary chained entry — ordinary `seq`, ordinary `prev`, hashed like any
+other line — written at a launch that follows a run whose writes failed. Its
+`detail` carries:
+
+| Field | Meaning |
+| --- | --- |
+| `sessionID` | The **earlier** run whose writes failed. Not the run writing this entry. |
+| `outcome` | `unwritable`, paralleling `logReadFailed`'s `unreadable`. |
+| `failureCount` | How many writes reported failure in that run, as a decimal string. |
+| `firstFailureAt` | When the first of them failed, ISO-8601. |
+| `lastFailureAt` | When the last of them failed, ISO-8601. |
+| `lastFailureKind` | The `kind` of the entry whose write failed last. |
+
+Signata writes it immediately before that launch's own `sessionStarted` entry,
+so it ordinarily sits one line above the entry whose `outcome` it explains.
+**A verifier must not depend on that adjacency.** The two are linked by
+`detail.sessionID` — the `logWriteFailed` entry names the *previous* run, the
+`sessionStarted` entry beside it names the new one and describes the previous
+one in its `outcome` — and either can appear without the other. A run whose
+mid-session writes failed but whose sign-off landed produces a
+`logWriteFailed` entry beside a `sessionStarted` that says `clean`, correctly.
+
+**`detail.sessionID` here is a subject, not a pairing token.** Only
+`sessionStarted` and `sessionEnded` participate in the session pairing
+described in [Sessions](#sessions). A `logWriteFailed` entry naming a session
+must never open one, and must never be treated as closing one — it is a
+statement *about* a run, written after that run is over, and a verifier that
+folded it into the pairing walk would close sessions that were never closed.
+Key the pairing off `kind`, exactly as the algorithm below does.
+
+**More than one may name the same session, and that is not a defect.** The
+entry is written at a launch, and if that launch's own `sessionStarted` write
+then fails, the launch after it says the same thing again. A duplicated true
+statement is the deliberate choice over the bookkeeping that would be needed
+to make it exactly once. A verifier must not read a repeat as tampering.
+
+**It says the log is incomplete, not that the log is corrupt.** Those are
+different facts and only one of them is true here. No `seq` is skipped by a
+failed write — the entry never entered the file, so the chain never counted
+it — and a log carrying any number of these entries verifies intact, exactly
+as it did before.
+
+### `incomplete` on `sessionStarted`
+
+Written in place of `unclean` when the previous run's `sessionEnded` write was
+attempted and reported failure. It carries `detail.from` — the last `seq` that
+run reached — exactly as `unclean` does; the read that produced that number
+succeeded, unlike the `unreadable` case where `from` is deliberately omitted.
+
+It is a narrower claim than it may look. It says *the sign-off write was
+attempted and failed*, not *the run ended gracefully*: Signata cannot know the
+second, and this token must not be read as asserting it.
+
+### The name, and one it is deliberately not
+
+Signata has an internal notion by the similar name `chainWriteFailed`, which
+appears in its diagnostics and its alerts and **never appears in this log at
+all**. `logWriteFailed` is deliberately a different name rather than a reuse
+of that one, so that a reader meeting the token never has to work out which of
+two provenances is meant. The rule that separates them is one line and holds
+in both directions: **`chainWriteFailed` is never in the log; `logWriteFailed`
+is only ever in the log.**
+
+### These entries explain; they must not excuse
+
+**A verifier must not let a `logWriteFailed` entry, or an `incomplete`
+outcome, suppress or soften the still-open-session finding
+[Sessions](#sessions) requires, and neither may change the exit code.**
+
+That is a rule and not advice, and the reason is that the claim and the thing
+it claims about live in the same file. A `logWriteFailed` entry is an ordinary
+line in an append-only log, and anyone who can write that log can append one.
+An attacker who force-quits Signata creates exactly the gap this section
+offers an innocent explanation for — and can then append a `logWriteFailed`
+entry naming the session they interrupted, or edit the newest
+`sessionStarted` to read `incomplete`, to supply that explanation themselves.
+**A verifier that accepted an open session because the log said a write had
+failed would be forgeable by one line, and forgeable precisely in the case the
+finding exists to catch.**
+
+So the entry **explains without excusing**. The `sessionEnded` genuinely is
+not in the file. That a run ended without recording its own end remains a true
+statement about the artifact, and a verifier's headline must keep saying it,
+in the same words, whether or not an explanation sits nearby. What these
+entries add is a possible reason, placed next to the finding for a reader to
+weigh — never a fact that retires it.
+
+The rule binds in the other direction too: **a `logWriteFailed` entry must not
+raise the exit code either.** It is not a chain defect and it is not evidence
+of one. The exit codes in
+[Using the reference verifier](#using-the-reference-verifier) are unchanged, in
+both directions, by everything in this section.
+
+A verifier that wants to surface these entries may — printing what the log
+claims, attributed to the log, is useful to a human reader. What it may not do
+is act on the claim: no suppressed note, no downgraded wording on the finding
+itself, no different exit code. If the two are ever hard to tell apart, the
+test is whether a log with the explanation and a log without it produce the
+same verdict and the same exit code. They must.
+
+### Absence is still not evidence
+
+**A log with no `logWriteFailed` entry does not mean that no write ever
+failed.** The mechanism is best effort at every step. The next launch may have
+been unable to write the entry too. The record of the failure may never have
+been persisted at all — the likeliest single cause of a failed log write is a
+full volume, which is equally likely to defeat whatever tried to remember the
+failure. A process killed outright remembers nothing. And a Mac that never
+runs Signata again produces no next launch to write anything.
+
+This is the same limit that already applies to `sessionEnded` and to
+`authorizationChallenged`, and it applies to the explanation as much as to the
+thing explained: presence of one of these entries is a claim, absence of one
+is not a finding, and neither changes what the chain itself proves.
 
 ## The chain
 
@@ -564,6 +797,12 @@ earlier = len(open) - (1 if final_open else 0)
 if earlier > 0:
     note the count of earlier sessions that never closed
 ```
+
+Only `sessionStarted` and `sessionEnded` take part in this walk. A
+`logWriteFailed` entry carries a `detail.sessionID` too, and it is not a
+participant here — it names a run it is reporting on, not one it opens or
+closes. Nothing in [Failed writes](#failed-writes) changes a line of the walk
+above, and nothing in it may change what the walk reports.
 
 ### Head-key provenance, checked without cryptography
 
@@ -806,6 +1045,9 @@ adversary, and it should never be described as one.
 Exit codes: `0` intact or pre-chain only, `1` broken, entries missing, or a
 `chainHeadSigned` entry names a key never introduced earlier in the log, `2`
 log unreadable. An unterminated session is exit `0` with an extra line.
+Nothing in [Failed writes](#failed-writes) changes any of these, in either
+direction: a `logWriteFailed` entry neither raises an exit code nor lowers
+one, and the reference verifier prints nothing for it.
 
 Sample logs that exercise the intact, tampered, missing-entry,
 unterminated-session, multiple-unterminated-session and unintroduced-key
@@ -821,6 +1063,42 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.3 (2026-08-11).** Added `logWriteFailed`, the `outcome` tokens
+`incomplete` (on `sessionStarted`) and `unwritable` (on `logWriteFailed`), and
+the `failureCount`, `firstFailureAt`, `lastFailureAt` and `lastFailureKind`
+detail fields the new kind carries — all defined in
+[Failed writes](#failed-writes), along with the rule that neither the new kind
+nor the new token may suppress or soften a still-open-session finding or
+change an exit code. That rule is the load-bearing part of this version: the
+log is appendable by anyone who can write it, so an explanation the log offers
+for its own gap is a claim, not a clearance.
+
+Also corrects one thing this document had wrong rather than merely incomplete:
+[Sessions](#sessions) said Signata *"writes a marker at launch and clears it
+at graceful termination,"* which was true when version 2 said it and has not
+been true since version 2.1 — clearing the marker made a clean verdict
+unreachable, so Signata stopped clearing it, and this document did not follow.
+The corrected description, and the
+order in which Signata actually decides between `clean`, `unclean`, `unknown`
+and `unreadable`, are in that section. Recorded as a correction rather than
+made silently, for the same reason version 2.2's two were: an implementer who
+took the old sentence at face value would test the marker's presence and build
+the wrong logic.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed, and no previously specified entry's bytes changed. A verifier written
+against version 2.2, 2.1, 2, or 1 reads a version 2.3 log and reports the same
+verdict about its integrity; it simply does not name the new kind, and meets
+an unfamiliar `outcome` token as the unfamiliar value this document has always
+told it to expect. `verify-signata-log.py` needs no change to verify a log
+containing these entries and has none: it has never read `detail.outcome` at
+all — it pairs sessions by `detail.sessionID` and keys off `kind`, so a new
+outcome token is invisible to it and `logWriteFailed` is an unrecognised kind
+it correctly ignores. Neither addition carries cryptographic material or a
+cross-entry invariant to check, unlike the head-key provenance version 2.1
+added, which did need code. A verifier that chooses to surface these entries
+may, subject to the rule above.
 
 **Version 2.2 (2026-08-10).** Added `authorizationChallenged` and the
 `outcome` tokens `requested`, `granted`, `refused` and `unavailable` it uses,

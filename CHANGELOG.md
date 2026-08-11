@@ -16,6 +16,126 @@ with the wrong number of arguments (it prints its own usage and exits `2`
 without ever opening a file — a different reason for the same code, not an
 inconsistency). Session state has never affected them and does not now.
 
+## 2026-08-11 — format 2.3: `logWriteFailed`, `incomplete`, and a correction
+
+**No tool changed.** Same as the entry below, and for a reason worth spelling
+out rather than repeating by rote: `verify-signata-log.py` has never read
+`detail.outcome` at all. It pairs sessions by `detail.sessionID` and keys off
+`kind`, so a new `outcome` token is invisible to it, and `logWriteFailed` is
+an unrecognised kind it already handles correctly by verifying the line and
+ignoring what it means. Neither addition carries cryptographic material or a
+cross-entry invariant, so there is nothing new for a verifier to check —
+unlike version 2.1's head-key provenance, which did need code.
+`verify-signata-log.py`, `verify-signata-head.sh` and every sample are
+byte-identical to the entry below, and `./test-samples.sh` passes unchanged.
+**A reader who sees the format document jump from 2.2 to 2.3 does not need to
+re-run anything**, and no log's verdict changes.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires: the public specification and
+verifier describe a log-format change before a release carries it, not on the
+same day. Nothing shipping today writes `logWriteFailed` or `incomplete`; a
+log that does not contain them is not missing anything.
+
+### Added — the format: `logWriteFailed` and `incomplete`
+
+Signata's appends to its own log can fail, and when one does, the entry is
+gone. Until now the file had no way to say so about itself, because an entry
+reporting that the log could not be written cannot be written to the log that
+just refused a write. Version 2.3 adds vocabulary for saying it at the **next
+launch** instead:
+
+- **`logWriteFailed`**, a new kind, naming the earlier run whose writes
+  failed, how many failed, when the first and last of them did, and the kind
+  of the last one, in `detail.sessionID`, `detail.failureCount`,
+  `detail.firstFailureAt`, `detail.lastFailureAt` and
+  `detail.lastFailureKind`. Its `detail.outcome` is `unwritable`.
+- **`incomplete`**, a new `sessionStarted` `detail.outcome`, for the case
+  where the previous run's `sessionEnded` write was attempted and reported
+  failure — so the missing end entry has a known cause and is not, on its
+  own, evidence of a force quit. It carries `detail.from` exactly as `unclean`
+  does.
+
+Both are needed, and
+[Failed writes](docs/event-log-format.md#failed-writes) says why neither is
+enough alone. In short: the token can only ever describe the sign-off, so a
+dropped `authorizationChallenged` entry — the loss this matters most for —
+would leave no trace under a token-only design; and the kind alone would leave
+the next `sessionStarted` still claiming `unclean`, which is the wrong claim
+this is meant to stop the log from making.
+
+`logWriteFailed` is deliberately not a reuse of `chainWriteFailed`, an
+internal Signata notion by a similar name that appears in its diagnostics and
+alerts and never in the log. One rule keeps them apart, and it is in the
+specification: `chainWriteFailed` is never in the log; `logWriteFailed` is
+only ever in the log.
+
+### Added — the rule: these entries explain, they must not excuse
+
+The most important part of this version, and the reason it is a rule in the
+specification rather than a note. A verifier **must not** let a
+`logWriteFailed` entry or an `incomplete` outcome suppress or soften the
+still-open-session finding, and neither may change an exit code.
+
+The claim and the thing it claims about live in the same file. An attacker who
+force-quits Signata creates the gap, and can then append a `logWriteFailed`
+entry naming the session they interrupted to supply its innocent explanation.
+A verifier that accepted an open session because the log said a write had
+failed would be forgeable by one line, in exactly the case the finding exists
+to catch. So the explanation sits next to the finding for a reader to weigh,
+and never retires it. The specification states this in those terms, on the
+assumption that a well-meaning implementer would otherwise get it backwards
+and build the friendly version.
+
+The test it gives for anyone unsure where the line falls: a log with the
+explanation and a log without it must produce the same verdict and the same
+exit code.
+
+### Fixed — the session-marker description has been wrong since version 2.1
+
+`docs/event-log-format.md` said Signata *"writes a marker at launch and clears
+it at graceful termination, so a marker still present at the next launch means
+the previous run ended uncleanly."* It was written for version 2 on
+2026-08-08, when that was true, and **stopped being true the next day**:
+clearing the marker made a clean verdict unreachable — with no marker, the
+next launch concluded there had been no previous run, so every graceful quit
+reported as `unknown`, indistinguishable from a first-ever launch. Signata
+stopped clearing it to fix that, and this sentence has described the replaced
+mechanism through versions 2.1 and 2.2.
+
+What is true: the marker means "a run started", not "a run is still going",
+and the verdict comes from looking it up among the `sessionEnded` identifiers
+in the log — the same pairing the document already asks a verifier to perform.
+[Sessions](docs/event-log-format.md#sessions) now says so, and gives the order
+in which Signata decides between `clean`, `unclean`, `unknown` and
+`unreadable`.
+
+Corrected in place rather than deleted, in this file's usual way. **No
+verifier is affected** — a verifier reads only the log and never sees the
+marker, so no verdict any tool has ever printed was wrong because of this. An
+*implementer* reading the old sentence was affected: it says to test the
+marker's presence, which would confuse a clean quit and a force quit for each
+other. That is what makes it worth a correction rather than a silent edit.
+
+### Also narrowed — "nothing inside the file records that anything is missing"
+
+The best-effort paragraph under
+[Challenge entries are best effort](docs/event-log-format.md#challenge-entries-are-best-effort)
+said that flatly, and it is now too strong: a `logWriteFailed` entry can
+record it, at a later launch. Narrowed, not retired. The entry needs a launch
+that can write, and needs the failure to have been remembered by a process
+that may not have survived to remember it, so the conclusion it supported is
+unchanged — the absence of an entry still proves nothing from the file alone.
+And when one does land it records that an entry of that kind was lost, never
+what it would have said.
+
+### Unaffected
+
+`seq`, `prev`, how a line is hashed, the chain verification algorithm, the
+session-pairing walk, exit codes, and every field and kind that predates this
+entry. A verifier written against version 1 verifies a 2.3 log and reaches the
+same verdict about its integrity.
+
 ## 2026-08-10 — format 2.2: `authorizationChallenged`, and three corrections
 
 **No tool changed.** This entry exists anyway, against this file's own scope,
