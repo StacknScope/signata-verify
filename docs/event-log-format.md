@@ -1,11 +1,11 @@
 # Signata Event Log Format
 
-**Version 2.3. Status: stable as of 2026-08-11.**
+**Version 2.4. Status: stable as of 2026-08-11.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
 about `seq`, `prev`, or how a line is hashed. A verifier written against
-version 1 verifies a version 2.3 log correctly and reports the same verdict
+version 1 verifies a version 2.4 log correctly and reports the same verdict
 about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
@@ -137,7 +137,7 @@ optional and every member is a string.
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the sixteen setting identifiers below, or one of the five protected actions |
+| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the nineteen setting identifiers below, or one of the five protected actions |
 | `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
 | `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
 | `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
@@ -187,13 +187,15 @@ example — an implementer has nowhere else to enumerate it from. A
 | Delivery channels | `delivery.telegram`, `delivery.webhook` |
 | App behaviour | `setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake` |
 | Authentication | `setting.requiresAuthorizationToStop` |
+| Rules | `rules.allowlist`, `rules.schedule`, `rules.alertRouting` |
 
 Trigger, evidence-capture, delivery-channel, app-behaviour and authentication
 settings move between `on` and `off`. The two evidence limits are numbers
 written as strings. `evidence.screenshotMode` moves between the named modes
 `primaryOnly` and `allDisplaysStitched` — a token rather than the number the
 application stores internally, because a reader meeting `"to":"1"` years from
-now has no way to learn what `1` meant.
+now has no way to learn what `1` meant. The three `rules.*` identifiers move
+to `reconfigured` and carry no before-value, for the reason given below.
 
 Two of these deserve a word, because a reader could otherwise mistake them
 for cosmetic preferences:
@@ -217,17 +219,17 @@ for cosmetic preferences:
   is not, on its own, evidence of a bypass.
 
 **`setting` means different things on different kinds, and `kind` is what
-disambiguates.** A `settingChanged` entry's `setting` is one of the sixteen
+disambiguates.** A `settingChanged` entry's `setting` is one of the nineteen
 identifiers above. An `authorizationChallenged` entry's `setting` is one of
 the five protected actions below. The two vocabularies do not overlap, but a
 verifier should key off `kind` rather than off the token's shape.
 
 ### `to: "reconfigured"`, and the missing `from`
 
-A `settingChanged` on a `delivery.*` identifier may carry `to` as the literal
-`reconfigured` with **no `from` at all**. It is the one entry in this format
-that deliberately records less than it knows, and the reason belongs here
-rather than in a reader's guesswork.
+A `settingChanged` on a `delivery.*` or a `rules.*` identifier may carry `to`
+as the literal `reconfigured` with **no `from` at all**. These are the entries
+in this format that deliberately record less than they know, and their two
+different reasons belong here rather than in a reader's guesswork.
 
 For most webhook services the URL *is* the credential — anyone holding it can
 post as you — which is already why Signata keeps it in the Keychain rather
@@ -242,6 +244,23 @@ there is no before-value it would be safe to write.
 This is narrower than it may look. Turning a channel off is an ordinary
 `on` → `off` change with both values present, because switching a channel off
 does not touch its stored credentials. Only reconfiguration is redacted.
+
+The `rules.*` identifiers redact for a different reason, and a reader should
+not carry the credential explanation across to them. A rule set is not a
+scalar: an allowlist is a list of device identities, a schedule is a set of
+weekday windows. Writing them into `from` and `to` would either flatten them
+into an unreadable string or reopen the identifier set — and this format's
+whole discipline rests on that set staying closed and enumerable. So the entry
+records **which of the three rule surfaces changed**, and the rule set itself
+is not in the log.
+
+Three identifiers rather than one `rules` token, because a single token would
+say that rules changed and nothing about what — and someone who reconfigured
+rules to stop alerts would leave an entry describing nothing they did. Three
+rather than per-rule detail, for the closed-set reason above. Three is exactly
+right while the only ways to change a rule are three purpose-built interfaces
+with no general editor behind them. **If an editor is ever added, this
+decision is reopened.**
 
 ### `to` on `entitlementChanged`
 
@@ -1063,6 +1082,22 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.4 (2026-08-11).** Three `settingChanged` identifiers added:
+`rules.allowlist`, `rules.schedule` and `rules.alertRouting`, taking the set
+from sixteen to nineteen. All three carry `to: "reconfigured"` with no `from`,
+extending a pattern that until now belonged to `delivery.*` alone — recorded
+as an extension rather than made silently, because the paragraph describing
+that pattern called it the one entry of its kind, and it is no longer.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed. `verify-signata-log.py` needs no change to verify a log containing
+these entries and has none: it has never read `detail.setting` at all — it
+pairs sessions by `detail.sessionID` and keys off `kind`.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires. Nothing shipping today writes a
+`rules.*` entry; a log that does not contain one is not missing anything.
 
 **Version 2.3 (2026-08-11).** Added `logWriteFailed`, the `outcome` tokens
 `incomplete` (on `sessionStarted`) and `unwritable` (on `logWriteFailed`), and

@@ -16,6 +16,24 @@ with the wrong number of arguments (it prints its own usage and exits `2`
 without ever opening a file — a different reason for the same code, not an
 inconsistency). Session state has never affected them and does not now.
 
+## 2026-08-11 — format 2.4: three `rules.*` setting identifiers
+
+**No tool changed.** `verify-signata-log.py` has never read `detail.setting`.
+
+`settingChanged` gains `rules.allowlist`, `rules.schedule` and
+`rules.alertRouting`, taking the closed set from sixteen identifiers to
+nineteen. Each carries `to: "reconfigured"` and no `from`, because a rule set
+is not a scalar and the identifier set has to stay closed to stay enumerable.
+
+The paragraph describing `to: "reconfigured"` said it was the one entry in the
+format that deliberately records less than it knows. That is no longer true,
+and it is corrected in place rather than left to contradict the table above
+it — an enumeration a reader is invited to treat as complete is worse wrong
+than one presented by example.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires.
+
 ## 2026-08-11 — format 2.3: `logWriteFailed`, `incomplete`, and a correction
 
 **No tool changed.** Same as the entry below, and for a reason worth spelling
