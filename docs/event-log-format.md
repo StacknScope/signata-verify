@@ -564,7 +564,25 @@ Mac is the single most valuable line this feature can produce.**
 a time-based one-time code (RFC 6238) checked against a secret established in
 a pairing ceremony, held on this Mac, and never sent over the channel. Someone
 holding the channel's token can read the chat and post to it, and cannot
-produce a code.
+produce a code of their own.
+
+**And that claim has a limit, stated here because this document states
+limits.** The code travels in the chat. Someone holding the channel's
+credential can therefore *read* a code the owner has just sent and re-send it
+with a different verb — a live race, not a forgery. The replay watermark
+narrows this without closing it: whichever of the two commands is validated
+**second** is refused as `replayedCode`, because its step is no longer newer
+than the last one accepted. So the relay only succeeds if it is validated
+first, which means beating the owner's own message through the channel.
+
+What the second factor rules out is producing a code without the secret. It
+does not rule out relaying one that is still in flight, and a reader weighing
+an `accepted` entry is entitled to know that. **A lost race is not silent,
+which is the compensation on offer**: the owner's own command comes back
+refused as `replayedCode`, so a `replayedCode` refusal on a command the owner
+knows they sent, paired with an `accepted` entry for a verb they did not send,
+is the fingerprint of exactly this attack. It is the one refusal token whose
+appearance the owner is in a position to contradict.
 
 **Nothing about the credential is ever recorded.** Not the secret, not the
 code that arrived, not a truncation or hash of either, not the channel's
@@ -644,6 +662,12 @@ step is not strictly newer than the last accepted one is refused even while
 that code is still inside its own window. Two commands within the same
 30-second step therefore produce one acceptance and one `replayedCode`, which
 is the same rule every one-time-code login applies.
+
+This is also the token to read carefully. Ordinarily it means the owner sent
+two commands too quickly. But a `replayedCode` refusal on a command the owner
+knows they sent is the trace a lost live race leaves, for the reason given
+above — and it is the only entry in this format whose subject is in a
+position to say it should not be there.
 
 ### `authenticationRequired` is a collision between two controls, not an attack
 

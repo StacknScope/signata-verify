@@ -72,6 +72,18 @@ Every command that parses as one is recorded, accepted or refused alike:
   the second factor itself, and an append-only log users are encouraged to
   export is the last place it could safely go.
 
+**The second factor's limit is published with it, not left to be discovered.**
+The code travels in the chat, so someone holding the channel's credential can
+read a fresh code and re-send it with a different verb. That is a live race
+rather than a forgery, and the replay watermark narrows it without closing it:
+whichever command is validated second is refused as `replayedCode`, so the
+relay only wins by beating the owner's own message. The compensation is that a
+lost race is not silent — a `replayedCode` refusal on a command the owner
+knows they sent, next to an `accepted` entry for a verb they did not, is the
+fingerprint of it. Recorded here because a claim that possession of the
+channel confers *nothing* would be too strong, and this repository has
+already spent a version undoing one sentence that overstated.
+
 The refusals are the point, and the order the checks run in is part of the
 specification because of it. Authentication is decided before authorization,
 so a forged disarm aimed at a Mac where remote disarm was never enabled
