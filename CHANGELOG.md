@@ -16,6 +16,131 @@ with the wrong number of arguments (it prints its own usage and exits `2`
 without ever opening a file — a different reason for the same code, not an
 inconsistency). Session state has never affected them and does not now.
 
+## 2026-08-14 — format 2.5: remote command entries
+
+**No tool changed.** `verify-signata-log.py`, `verify-signata-head.sh` and
+every pre-existing sample are byte-identical to the entry below.
+
+The reason, stated precisely rather than by rote, because the shorthand this
+change was planned against was wrong in a way worth recording. It is *not*
+true that the verifier never reads `detail`. It reads exactly two members of
+it: `detail.sessionID`, to pair `sessionStarted` with `sessionEnded`, and
+`detail.keyID`, for the head-key provenance check version 2.1 added. Both are
+reached only after a `kind` test. What is true — and is what this version
+actually rests on — is that it reads **no other `detail` member on any kind**,
+so `detail.command` and `detail.refusalReason` are invisible to it, a new
+`outcome` token is invisible to it, and `remoteCommand` is an unrecognised
+kind it already handles correctly by verifying the line and ignoring what it
+means. The addition carries no cryptographic material and no cross-entry
+invariant, so there is nothing new for a verifier to check — unlike version
+2.1's head-key provenance, which did need code.
+
+**That is demonstrated, not asserted.** A new sample,
+[`samples/remote-commands.jsonl`](samples/remote-commands.jsonl), carries five
+entries including an accepted and a refused `remoteCommand`. Run through the
+unmodified verifier it reports `Chain intact: 5 entries verified (1-5)` and
+exits `0`, the same first line as every other intact sample, and
+`./test-samples.sh` now pins it. If that check ever needs a code change to
+pass, the format document's additive-over-2.4 claim is false.
+**A reader who sees the format document jump from 2.4 to 2.5 does not need to
+re-run anything**, and no log's verdict changes.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires: the public specification and
+verifier describe a log-format change before a release carries it, not on the
+same day. Nothing shipping today writes a `remoteCommand` entry; a log that
+does not contain one is not missing anything.
+
+### Added — the format: `remoteCommand`
+
+Signata can optionally accept `arm` and `disarm` commands from the owner's own
+messaging channel, under a second factor that never travels that channel.
+Every command that parses as one is recorded, accepted or refused alike:
+
+- **`remoteCommand`**, a new kind, carrying `detail.command` (`arm` or
+  `disarm`), `detail.outcome` (`accepted` or `refused`) and, on a refusal,
+  `detail.refusalReason` — one of nine tokens: `channelDisabled`, `notPaired`,
+  `noCode`, `invalidCode`, `expiredCode`, `replayedCode`, `notEntitled`,
+  `authenticationRequired`, `disarmNotEnabled`. Nothing about the credential
+  is ever recorded: not the secret, not the code, not the channel's token, not
+  the sender.
+- **Three `settingChanged` identifiers** — `setting.remoteCommands` and
+  `setting.remoteDisarm`, both `on`/`off`, and `remote.pairing`, which carries
+  `to: "reconfigured"` with no `from`. The closed set goes from nineteen to
+  twenty-two. `remote.pairing` redacts for the credential reason `delivery.*`
+  redacts for, applied to the sharpest case there is: what it changed to is
+  the second factor itself, and an append-only log users are encouraged to
+  export is the last place it could safely go.
+
+The refusals are the point, and the order the checks run in is part of the
+specification because of it. Authentication is decided before authorization,
+so a forged disarm aimed at a Mac where remote disarm was never enabled
+records `invalidCode` rather than `disarmNotEnabled` — otherwise every forgery
+aimed at a correctly configured Mac would be filed as a configuration note,
+and the most valuable line the feature can produce would be overwritten by the
+good news that the attack could not have worked anyway.
+
+### Added — the rule: these entries record, they must not authorise
+
+The most important part of this version, and the reason it is a rule in the
+specification rather than a note. It is version 2.3's rule pointed at a
+different claim. A verifier **must not** treat a `remoteCommand` entry with
+`outcome: accepted` as evidence that a command was authorised, must not let
+one suppress or soften any finding — including a refusal recorded elsewhere in
+the same log — and no `remoteCommand` entry of either outcome may change an
+exit code.
+
+The claim and the thing it claims about live in the same file. Authority over
+a command is decided inside a process holding a secret that never enters this
+log, and the entry is that process's report of a decision already made;
+nothing about the entry re-performs the check, and no reader can, because the
+code, the secret and the time step are all deliberately absent. So an attacker
+who never obtained the channel and never sent a command can still append
+`{"command":"disarm","outcome":"accepted"}` to a log they can write. A
+verifier that read that as authorisation would be forgeable by one line. Worse
+in the other direction: one that let an acceptance resolve or downgrade a
+nearby refusal could be made to bury a genuine intrusion signal under a line
+the attacker wrote themselves. **A run of refusals followed by an acceptance
+is not a resolved incident.**
+
+The test it gives for anyone unsure where the line falls is version 2.3's: a
+log with the `accepted` entry and a log without it must produce the same
+verdict and the same exit code.
+
+Stated alongside it, because it is the same discipline: `accepted` is not
+proof the machine armed. It is proof the command was authorised. The entry is
+written before the protection state is touched, so an accepted `arm` on an
+already-armed Mac is followed by no `armed` entry at all, and a verifier must
+not expect the pair.
+
+### Fixed — `accepted` was described as reserved and never written
+
+[Reserved `outcome` values](docs/event-log-format.md#reserved-outcome-values)
+said `accepted` *"is reserved for the result of an attempted action and is
+**not written by any version of Signata**."* Version 2.5 writes it, on
+`remoteCommand` entries. It is the one token in that section that was reserved
+in advance and later claimed by exactly the kind of entry it was reserved for,
+which is the reservation working rather than failing.
+
+Corrected in place rather than deleted, exactly as `refused` was when version
+2.2 made the same sentence false about that token. A reader who checked the
+document before 2.5 and remembers "`accepted` never appears" needs to see that
+the rule changed, not merely find the claim gone — and this one is worth more
+than the usual courtesy, because a verifier author who took the old sentence
+at face value meets the token on the one kind whose entries the rule above
+says to be most careful with. `refused` now appears on a second kind as well,
+and that sentence is extended rather than rewritten. Nothing in that section
+is reserved-and-unwritten any more; it is kept rather than emptied, because
+both corrections are the record of a claim this document had to withdraw.
+
+### Unaffected
+
+`seq`, `prev`, how a line is hashed, the chain verification algorithm, the
+session-pairing walk, exit codes, and every field and kind that predates this
+entry. A verifier written against version 1 verifies a 2.5 log and reaches the
+same verdict about its integrity — which is now checked against a sample
+rather than argued.
+
 ## 2026-08-11 — format 2.4: three `rules.*` setting identifiers
 
 **No tool changed.** `verify-signata-log.py` has never read `detail.setting`.

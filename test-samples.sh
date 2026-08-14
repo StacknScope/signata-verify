@@ -50,6 +50,14 @@ check crash-loop.jsonl    0 "Chain intact: 7 entries verified (1-7)"
 check closed-session.jsonl 0 "Chain intact: 8 entries verified (1-8)"
 check one-earlier.jsonl   0 "Chain intact: 5 entries verified (1-5)"
 
+# Format 2.5's `remoteCommand` entries, run through a verifier that has never
+# heard of them. This is the check that turns the format's own rule -- a
+# verifier that does not recognise a kind must still verify the chain -- from
+# an assertion into a demonstration. The verifier is byte-identical to the one
+# that predates the kind; if this line ever needs a code change to pass, the
+# additive-over-2.4 claim in the format document is false.
+check remote-commands.jsonl 0 "Chain intact: 5 entries verified (1-5)"
+
 # The hash chain here is fully intact -- every prev matches. What's wrong is
 # structural, not cryptographic: the chainHeadSigned entry names a keyID no
 # signingKeyIntroduced entry ever introduced. Checkable with no OpenSSL and

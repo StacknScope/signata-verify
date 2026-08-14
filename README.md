@@ -453,6 +453,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/crash-loop.jsonl`](samples/crash-loop.jsonl) | An intact log with three sessions in a row, none of them closed. |
 | [`samples/closed-session.jsonl`](samples/closed-session.jsonl) | The same crash loop, ending in a clean shutdown. Reports the history, not the ending. |
 | [`samples/one-earlier.jsonl`](samples/one-earlier.jsonl) | A closed final session with exactly one abandoned run behind it — the singular count, on its own. |
+| [`samples/remote-commands.jsonl`](samples/remote-commands.jsonl) | An intact log carrying format 2.5 `remoteCommand` entries — a kind this verifier has never heard of, and verifies anyway. |
 | [`samples/head-key-not-introduced.jsonl`](samples/head-key-not-introduced.jsonl) | An intact chain whose `chainHeadSigned` entry names a key nothing ever introduced. |
 | [`verify-signata-head.sh`](verify-signata-head.sh) | The chain-head signature verifier. Needs OpenSSL 3. |
 | [`samples/head-valid.txt`](samples/head-valid.txt) | A chain head, signed by a key the same excerpt introduces. |

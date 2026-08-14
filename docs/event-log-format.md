@@ -1,11 +1,11 @@
 # Signata Event Log Format
 
-**Version 2.4. Status: stable as of 2026-08-11.**
+**Version 2.5. Status: stable as of 2026-08-14.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
 about `seq`, `prev`, or how a line is hashed. A verifier written against
-version 1 verifies a version 2.4 log correctly and reports the same verdict
+version 1 verifies a version 2.5 log correctly and reports the same verdict
 about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
@@ -122,6 +122,27 @@ guarded, and how the challenge ended — is in
 [Authorization challenges](#authorization-challenges) below, and it is worth
 reading before treating one of these entries as evidence of anything.
 
+**What happened when a command arrived from off the machine.** Added in
+version 2.5. Signata can optionally accept `arm` and `disarm` commands from
+the owner's own messaging channel. Every such command is recorded, and the
+refusals are the entries that matter:
+
+| `kind` | Meaning |
+| --- | --- |
+| `remoteCommand` | A command arrived from the owner's channel, and this is what happened to it |
+
+An ordinary chained entry. Its `detail` vocabulary is in
+[Remote commands](#remote-commands) below.
+
+**Possession of the channel's credential is not authority.** A command
+carries a time-based one-time code verified against a secret that never
+travels the channel, so an entry with `outcome: refused` and
+`refusalReason: invalidCode` means someone could post to the channel and
+could not produce a code. That is the most valuable line this kind writes.
+Read [Remote commands](#remote-commands) before treating any of these
+entries as evidence — in particular before reading an `accepted` one as
+evidence of anything at all.
+
 **A verifier that does not recognise a kind must still verify the chain.**
 These are ordinary chained entries with ordinary `seq` and `prev` fields. A
 reader that has never heard of `entitlementChanged` still hashes the line and
@@ -137,16 +158,18 @@ optional and every member is a string.
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the nineteen setting identifiers below, or one of the five protected actions |
+| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-two setting identifiers below, or one of the five protected actions |
 | `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
 | `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
 | `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
 | `sessionID` | Ties a session start to its end; on `logWriteFailed`, names the earlier run the entry is about and ties nothing | opaque string, unique per run |
-| `outcome` | Result of an attempted action | `clean`, `unclean`, `incomplete`, `unknown`, `unreadable`, `unwritable`, or — on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable` |
+| `outcome` | Result of an attempted action | `clean`, `unclean`, `incomplete`, `unknown`, `unreadable`, `unwritable`; on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable`; or — on `remoteCommand` only — `accepted`, `refused` |
 | `failureCount` | On `logWriteFailed`, how many writes reported failure in the run it names | a decimal string |
 | `firstFailureAt` | On `logWriteFailed`, when the first of those writes failed | ISO-8601 string |
 | `lastFailureAt` | On `logWriteFailed`, when the last of them failed | ISO-8601 string |
 | `lastFailureKind` | On `logWriteFailed`, the `kind` of the entry whose write failed last | one of the `kind` values above |
+| `command` | On `remoteCommand`, the verb that arrived | `arm`, `disarm` |
+| `refusalReason` | On `remoteCommand` with `outcome: refused`, why | one of the nine tokens below |
 | `digest` | SHA-256 of the chain entry a signed head covers | 64-character lowercase hex |
 | `signature` | The signature over the signing payload (see below) | DER-encoded ECDSA, lowercase hex |
 | `keyID` | Identifies the signing key involved — names it, is not it | 16-character lowercase hex |
@@ -188,16 +211,18 @@ example — an implementer has nowhere else to enumerate it from. A
 | App behaviour | `setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake` |
 | Authentication | `setting.requiresAuthorizationToStop` |
 | Rules | `rules.allowlist`, `rules.schedule`, `rules.alertRouting` |
+| Remote commands | `setting.remoteCommands`, `setting.remoteDisarm`, `remote.pairing` |
 
-Trigger, evidence-capture, delivery-channel, app-behaviour and authentication
-settings move between `on` and `off`. The two evidence limits are numbers
-written as strings. `evidence.screenshotMode` moves between the named modes
-`primaryOnly` and `allDisplaysStitched` — a token rather than the number the
-application stores internally, because a reader meeting `"to":"1"` years from
-now has no way to learn what `1` meant. The three `rules.*` identifiers move
-to `reconfigured` and carry no before-value, for the reason given below.
+Trigger, evidence-capture, delivery-channel, app-behaviour, authentication and
+remote-command settings move between `on` and `off`. The two evidence limits
+are numbers written as strings. `evidence.screenshotMode` moves between the
+named modes `primaryOnly` and `allDisplaysStitched` — a token rather than the
+number the application stores internally, because a reader meeting `"to":"1"`
+years from now has no way to learn what `1` meant. The three `rules.*`
+identifiers and `remote.pairing` move to `reconfigured` and carry no
+before-value, for the reasons given below.
 
-Two of these deserve a word, because a reader could otherwise mistake them
+Three of these deserve a word, because a reader could otherwise mistake them
 for cosmetic preferences:
 
 - `setting.autoArmOnSleep` governs whether Signata arms itself before the Mac
@@ -217,19 +242,29 @@ for cosmetic preferences:
   land. See
   [Challenge entries are best effort](#challenge-entries-are-best-effort). It
   is not, on its own, evidence of a bypass.
+- `setting.remoteDisarm` governs whether a command arriving from off the
+  machine may stop protection at all. It is off by default and separate from
+  `setting.remoteCommands`, which governs the channel as a whole, so that an
+  owner can accept remote *arm* without ever accepting remote *disarm*. An
+  `off` → `on` entry on this identifier widens what the channel can do, which
+  is why it is recorded rather than left to preferences. It does not override
+  `setting.requiresAuthorizationToStop`: when both are on, a remote disarm is
+  refused, and [Remote commands](#remote-commands) says why.
 
 **`setting` means different things on different kinds, and `kind` is what
-disambiguates.** A `settingChanged` entry's `setting` is one of the nineteen
-identifiers above. An `authorizationChallenged` entry's `setting` is one of
-the five protected actions below. The two vocabularies do not overlap, but a
-verifier should key off `kind` rather than off the token's shape.
+disambiguates.** A `settingChanged` entry's `setting` is one of the
+twenty-two identifiers above. An `authorizationChallenged` entry's `setting`
+is one of the five protected actions below. A `remoteCommand` entry carries no
+`setting` at all. The vocabularies do not overlap, but a verifier should key
+off `kind` rather than off the token's shape.
 
 ### `to: "reconfigured"`, and the missing `from`
 
-A `settingChanged` on a `delivery.*` or a `rules.*` identifier may carry `to`
-as the literal `reconfigured` with **no `from` at all**. These are the entries
-in this format that deliberately record less than they know, and their two
-different reasons belong here rather than in a reader's guesswork.
+A `settingChanged` on a `delivery.*` identifier, a `rules.*` identifier, or
+`remote.pairing` may carry `to` as the literal `reconfigured` with **no `from`
+at all**. These are the entries in this format that deliberately record less
+than they know, and their three different reasons belong here rather than in a
+reader's guesswork.
 
 For most webhook services the URL *is* the credential — anyone holding it can
 post as you — which is already why Signata keeps it in the Keychain rather
@@ -262,6 +297,23 @@ right while the only ways to change a rule are three purpose-built interfaces
 with no general editor behind them. **If an editor is ever added, this
 decision is reopened.**
 
+`remote.pairing` redacts for the credential reason rather than the rule-set
+one, and it is the sharpest case of the three. A `remote.pairing` entry
+records that the pairing between this Mac and the owner's authenticator was
+established, replaced or torn down. What it changed to is a shared secret —
+**the second factor itself**, the thing that makes possession of the channel's
+credential confer no authority. Writing anything about it into an append-only
+log users are encouraged to export would put a credential somewhere it can
+never be taken back out of, and would hand the exported file everything an
+attacker needs to produce codes.
+
+So the entry records **that** the pairing changed and nothing whatever about
+it: not the secret, not a code, not a fingerprint or truncation or hash of
+either, and not the channel's own token. There is no `from` because there is
+no before-value it would be safe to write, and unpairing is recorded the same
+way as pairing — the accompanying `setting.remoteCommands` → `off` entry is
+what says the channel stopped.
+
 ### `to` on `entitlementChanged`
 
 `entitlementChanged` carries `to` as one of `trial`, `licensed` or `expired`,
@@ -293,17 +345,35 @@ only on the one kind each of them belongs to.
 
 ### Reserved `outcome` values
 
-`accepted` is reserved for the result of an attempted action and is **not
-written by any version of Signata**. It is named so that a future entry using
-it is not mistaken for something else. A verifier should not expect to
-encounter it.
+`accepted` **was** listed here as reserved for the result of an attempted
+action and **not written by any version of Signata**, named only so that a
+future entry using it would not be mistaken for something else. That is no
+longer true, and the future entry has arrived: version 2.5 writes `accepted`
+on `remoteCommand` entries, with the meaning given in
+[Remote commands](#remote-commands) below. It is the one token in this
+document that was reserved in advance and later claimed by exactly the kind of
+entry it was reserved for.
+
+The stale sentence is corrected here rather than deleted, for the reason the
+one below it was: a reader who checked this document before 2.5 and remembers
+"`accepted` never appears" needs to see that the rule changed, not merely find
+the claim gone. **A verifier that took the old sentence at face value would be
+wrong in a way that matters**, because it would meet the token on the one kind
+whose entries it must be most careful with — see
+[These entries record; they must not authorise](#these-entries-record-they-must-not-authorise).
 
 `refused` **was** listed here as equally reserved and unwritten. That is no
-longer true: Signata 2.0 writes it on `authorizationChallenged` entries, with
-the meaning given in [Authorization challenges](#authorization-challenges)
-below. The stale sentence is corrected here rather than deleted, because a
-reader who checked this document before 2.0 and remembers "`refused` never
-appears" needs to see that the rule changed, not merely find the claim gone.
+longer true either: Signata 2.0 writes it on `authorizationChallenged`
+entries, with the meaning given in
+[Authorization challenges](#authorization-challenges) below, and version 2.5
+writes it on `remoteCommand` entries too. The stale sentence is corrected here
+rather than deleted, because a reader who checked this document before 2.0 and
+remembers "`refused` never appears" needs to see that the rule changed, not
+merely find the claim gone.
+
+Nothing is reserved-and-unwritten in this section any more. The section is
+kept rather than emptied, because both corrections are the record of a claim
+this document made and had to withdraw.
 
 ## Authorization challenges
 
@@ -474,6 +544,222 @@ that. What it changes is that the quiet route now costs an authentication and
 the loud route leaves an open session behind — see
 [Sessions](#sessions) — so every route to switching Signata off is either
 authenticated or noisy.
+
+## Remote commands
+
+Version 2.5. Signata has an optional, off-by-default setting —
+`setting.remoteCommands` — that lets the owner send `arm` and, only under a
+second opt-in (`setting.remoteDisarm`), `disarm` from their own messaging
+channel. Every command that parses as one is written to the chain as a
+`remoteCommand` entry, accepted or refused alike.
+
+**Why this is in the log at all, and it is the same answer the challenge
+entries give.** The refusals are the point. A chat channel is reachable by
+anyone who obtains its credential, so *"a disarm arrived at 03:14 and could
+not produce a code"* is an intrusion attempt with a timestamp, recorded
+precisely because it failed. **A forged disarm aimed at a correctly configured
+Mac is the single most valuable line this feature can produce.**
+
+**Possession of the channel's credential is not authority.** A command carries
+a time-based one-time code (RFC 6238) checked against a secret established in
+a pairing ceremony, held on this Mac, and never sent over the channel. Someone
+holding the channel's token can read the chat and post to it, and cannot
+produce a code.
+
+**Nothing about the credential is ever recorded.** Not the secret, not the
+code that arrived, not a truncation or hash of either, not the channel's
+token, not the sender's identity on that channel. The entry says which verb
+arrived and what happened to it, and that is the whole of it.
+
+### Fields
+
+An ordinary chained entry — ordinary `seq`, ordinary `prev`, hashed like any
+other line — carrying a `detail` object with two members, or three when the
+command was refused:
+
+| Field | Meaning |
+| --- | --- |
+| `command` | The verb that arrived — `arm` or `disarm`. |
+| `outcome` | `accepted` or `refused`. |
+| `refusalReason` | Present only with `outcome: refused` — one of the nine tokens below. |
+
+No other `detail` member is ever present on this kind. In particular there is
+no `from`, no `to`, no `cause` and no `sessionID`. **Absent fields are
+omitted, never `null`** — an `accepted` entry carries no `refusalReason` key
+at all, rather than a `refusalReason` of `none`.
+
+`summary` is human-readable and carries the same facts in prose. **A verifier
+must read `detail`, never parse `summary`**; the prose is not part of this
+specification's guarantees and may be reworded or localized.
+
+A `remoteCommand` entry is **not** an `authorizationChallenged` entry and the
+two must not be conflated. A challenge is a claim about a person at this Mac
+who was asked for a fingerprint; a remote command is a claim about a message
+that arrived from somewhere else. Neither is written in place of the other,
+and an accepted remote disarm never produces a challenge entry, because nobody
+was ever asked anything — see `authenticationRequired` below.
+
+### `refusalReason` — the nine tokens
+
+A closed set in the application, given in full for the same reason the setting
+identifiers are. They are listed in the order the checks are performed, which
+is itself part of the specification:
+
+| Token | Why the command was refused |
+| --- | --- |
+| `channelDisabled` | Remote commands are switched off on this Mac (`setting.remoteCommands` is `off`) |
+| `notPaired` | No pairing secret exists on this Mac, so there is nothing a code could be checked against |
+| `noCode` | The command parsed but carried no code at all |
+| `invalidCode` | A code was present and did not match — **the forgery signal** |
+| `expiredCode` | A code was present and matched a time step outside the accepted drift window |
+| `replayedCode` | A code validated, but its time step is not newer than the last one accepted |
+| `notEntitled` | The licence or trial has lapsed, so an arm cannot be carried out |
+| `authenticationRequired` | A disarm arrived while *Require authentication to stop protection* is on |
+| `disarmNotEnabled` | A disarm arrived while the separate remote-disarm opt-in is off |
+
+**Authentication is decided before authorization, and that ordering is
+load-bearing rather than incidental.** A disarm carrying a bad code, arriving
+at a Mac where remote disarm was never enabled, records `invalidCode` — not
+`disarmNotEnabled`. If the configuration checks ran first, every forgery aimed
+at a correctly configured Mac would be filed as a configuration note, and the
+most valuable line this feature can produce would be overwritten by the good
+news that the attack could not have worked anyway. The owner needs to know
+someone tried.
+
+`channelDisabled` and `notPaired` sit above the code checks for the opposite
+reason, and it is not a lapse in the rule above: with no secret there is
+nothing to check a code against, and any code claim would then be refused as
+`invalidCode` — a **false** intrusion signal on a Mac that was never paired.
+The order is authentication-first among the checks that can actually be
+performed.
+
+`expiredCode` and `invalidCode` are kept apart deliberately. A code from
+outside the drift window is an owner whose phone clock has drifted, or an
+owner who was slow; a code that matches no step at all is a guess. Folding
+them together would manufacture an intrusion signal out of a clock.
+
+`replayedCode` is what a re-sent command looks like. Replay is closed by a
+monotonic step watermark rather than a set of seen codes, so a command whose
+step is not strictly newer than the last accepted one is refused even while
+that code is still inside its own window. Two commands within the same
+30-second step therefore produce one acceptance and one `replayedCode`, which
+is the same rule every one-time-code login applies.
+
+### `authenticationRequired` is a collision between two controls, not an attack
+
+This token is the one a reader is most likely to misread, and it deserves its
+own statement.
+
+It means the owner has *Require authentication to stop protection* switched
+on, and a command arriving from off the machine cannot present a fingerprint,
+a watch or a login password. There is nobody at the Mac to ask. So the disarm
+is refused — always, and not configurably, because a build in which a remote
+command stops protection without authentication would make that setting's own
+sentence false.
+
+**A `remoteCommand` entry carrying `authenticationRequired` is therefore
+ordinary evidence that two controls the owner switched on are both working.**
+It is not, on its own, evidence that anyone hostile did anything. Note that
+reaching this token at all means the command was **authenticated** — a valid,
+unreplayed code got this far — so the likeliest author of one of these entries
+is the owner. It is distinguished from `disarmNotEnabled` on purpose: the
+first is a collision between two controls, the second is a configuration the
+owner chose, and an operator reading a log needs to tell them apart.
+
+### `accepted` is not proof the machine armed or disarmed
+
+**It is proof that the command was authorised, and nothing beyond that.** The
+entry is written when the verdict is reached, before the protection state is
+touched — so entitlement, a state that already held, and anything else that
+stops or absorbs the transition afterwards are separate entries, or no entry
+at all.
+
+Two shapes follow from this and neither is a defect:
+
+- An `accepted` `arm` on a Mac that was **already armed** is followed by no
+  `armed` entry, because no transition happened. The command entry is not
+  conditional on the transition, and a verifier must not expect the pair.
+- An `accepted` entry followed by an `armed` or `disarmed` entry carrying
+  `cause: remote` is the ordinary case. `cause: remote` has been in this
+  format since version 2.4 and needs nothing new.
+
+### These entries record; they must not authorise
+
+**A verifier must not treat a `remoteCommand` entry with `outcome: accepted`
+as evidence that any command was authorised, must not let one suppress,
+soften or explain away any finding — including a refusal recorded elsewhere in
+the same log — and no `remoteCommand` entry of either outcome may change an
+exit code.**
+
+That is a rule and not advice, and it is the same rule
+[These entries explain; they must not excuse](#these-entries-explain-they-must-not-excuse)
+states for `logWriteFailed`, pointed at a different claim. The reason is
+identical: **the claim and the thing it claims about live in the same file.**
+This log is append-only and **anyone who can write it can append a
+`remoteCommand` entry.** Authority over a command is decided at the moment it
+arrives, inside a process holding a secret that never enters this file; the
+entry is that process's report of a decision already made. Nothing about the
+entry re-performs the check, and no reader can re-perform it either — the
+code, the secret and the time step are all deliberately absent.
+
+So an attacker who never obtained the channel, never obtained the secret and
+never sent a command can still append
+`{"command":"disarm","outcome":"accepted"}` to a log they can write, and a
+verifier that read it as authorisation would be **forgeable by one line, in
+exactly the case the entry exists to catch.** The reverse is the more
+dangerous direction and must be stated too: a verifier that let an `accepted`
+entry resolve, close out or downgrade a nearby `refused` one could be made to
+bury a genuine intrusion signal under a line the attacker wrote themselves.
+**A run of refusals followed by an acceptance is not a resolved incident. Each
+entry stands alone.**
+
+What a verifier may do is print what the log claims, attributed to the log —
+that is useful to a human reader. What it may not do is act on the claim: no
+suppressed finding, no downgraded wording, no different exit code. The test
+for anyone unsure where the line falls is the one the failed-write rule gives:
+**a log with the `accepted` entry and the same log without it must produce the
+same verdict and the same exit code.** They must.
+
+The rule binds in the other direction as well. **A `refused` entry is not a
+chain defect and must not raise an exit code**, however alarming it is to
+read. It records an attempt that failed, which is the log working. The exit
+codes in [Using the reference verifier](#using-the-reference-verifier) are
+unchanged, in both directions, by everything in this section.
+
+### These entries are best effort, and absence is not evidence
+
+**The absence of a `remoteCommand` entry is no evidence that no command
+arrived, and must never be read as evidence that none did.**
+
+Signata writes these entries with an append that does not retry. If the write
+fails, the entry is gone and nothing later recovers it — the same limit that
+already applies to `sessionEnded` and to `authorizationChallenged`, and it
+bites hardest here. A transient I/O failure at the moment a forged disarm is
+refused drops the single most valuable line this feature produces, and the
+file that results is byte-for-byte indistinguishable from one in which nobody
+ever tried.
+
+A `logWriteFailed` entry at a later launch may record that a write of that
+kind was lost, and it is best effort in turn — see
+[Failed writes](#failed-writes). Even when one lands it records that an entry
+was lost and never what it would have said: *"a remote-command entry was
+lost"* is a great deal weaker than *"a disarm was forged at 03:14."*
+
+Two further reasons the file can be silent about a command, neither of them a
+loss:
+
+- **A message that does not parse as a Signata command produces no entry at
+  all.** The channel is a chat; it carries the owner's own conversation, other
+  bots and stickers. Recording every message as a refused command would flood
+  the chain with entries describing nothing and bury the real signal.
+- **A Mac that never received the command has nothing to record.** An attacker
+  who controls the channel can block a command from arriving. This is stated
+  as a limit rather than hidden: the channel can be silenced, and a silenced
+  channel and a quiet one look the same in this file.
+
+None of this is a chain-integrity problem. Nothing is corrupted, no `seq` is
+skipped, and a log missing any number of these entries verifies intact,
+correctly, because the entries never existed in the file.
 
 ## Sessions
 
@@ -1069,9 +1355,13 @@ direction: a `logWriteFailed` entry neither raises an exit code nor lowers
 one, and the reference verifier prints nothing for it.
 
 Sample logs that exercise the intact, tampered, missing-entry,
-unterminated-session, multiple-unterminated-session and unintroduced-key
-paths are in [`samples/`](../samples), and the [README](../README.md) walks
-through running them.
+unterminated-session, multiple-unterminated-session, unintroduced-key and
+unrecognised-kind paths are in [`samples/`](../samples), and the
+[README](../README.md) walks through running them.
+`samples/remote-commands.jsonl` is the last of those: it contains
+`remoteCommand` entries, which this verifier has never heard of, and it
+verifies intact — which is the rule at the end of
+[Event kinds](#event-kinds) demonstrated rather than asserted.
 
 Checking a signed head's cryptography is a separate tool,
 [`verify-signata-head.sh`](../verify-signata-head.sh); see
@@ -1082,6 +1372,52 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.5 (2026-08-14).** Added `remoteCommand`, the `detail.command` and
+`detail.refusalReason` fields it carries with the nine refusal tokens, and
+three `settingChanged` identifiers — `setting.remoteCommands`,
+`setting.remoteDisarm` and `remote.pairing` — taking the closed set from
+nineteen to twenty-two. `remote.pairing` carries `to: "reconfigured"` with no
+`from`, for the credential reason `delivery.*` redacts for, applied to the
+second factor itself. All of it is defined in
+[Remote commands](#remote-commands), along with the rule that an `accepted`
+entry may not be treated as authorisation, may not soften any finding, and may
+not change an exit code. **That rule is the load-bearing part of this
+version**, and it is the failed-write rule pointed at a different claim: the
+log is appendable by anyone who can write it, so an authorisation the log
+claims for itself is a claim, not a clearance.
+
+Also corrects one thing this document had wrong rather than merely incomplete.
+[Reserved `outcome` values](#reserved-outcome-values) said `accepted` was
+*"not written by any version of Signata"*, which version 2.5 makes false. It
+is corrected in place rather than deleted, exactly as `refused` was when
+version 2.2 made the same sentence false about that token — a specification
+whose reservations are trusted has to say when one of them was claimed.
+`refused` now appears on a second kind as well, and that sentence is extended
+rather than rewritten.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed, and no previously specified entry's bytes changed. A verifier written
+against version 2.4, 2.3, 2.2, 2.1, 2 or 1 reads a version 2.5 log and reports
+the same verdict about its integrity; it simply does not name the new kind,
+and meets an unfamiliar `outcome` token as the unfamiliar value this document
+has always told it to expect. `verify-signata-log.py` needs no change to
+verify a log containing these entries and has none: it reads exactly two
+`detail` members — `detail.sessionID`, to pair sessions, and `detail.keyID`,
+for the head-key provenance check version 2.1 added — and keys both off
+`kind`, so `detail.command` and `detail.refusalReason` are invisible to it and
+`remoteCommand` is an unrecognised kind it correctly verifies and ignores.
+This addition carries no cryptographic material and no cross-entry invariant
+to check. `samples/remote-commands.jsonl` is the proof rather than the
+assertion: the unmodified verifier reports it `Chain intact`, and
+`./test-samples.sh` pins that.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires. Nothing shipping today writes a
+`remoteCommand` entry; a log that does not contain one is not missing
+anything, and — per
+[These entries are best effort](#these-entries-are-best-effort-and-absence-is-not-evidence) —
+a log that does not contain one never will be.
 
 **Version 2.4 (2026-08-11).** Three `settingChanged` identifiers added:
 `rules.allowlist`, `rules.schedule` and `rules.alertRouting`, taking the set
