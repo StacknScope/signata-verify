@@ -686,6 +686,29 @@ def resolve_in_bundle(bundle, relative, item):
     spelled `.PNG` and the format's "must be exactly" quietly stops being true.
     """
     path = bundle / relative
+
+    # The directory listing first, so the verdict is the same on every
+    # filesystem. On a case-insensitive volume a row naming `.png` would open
+    # an entry spelled `.PNG`; on a case-sensitive one the same row finds no
+    # entry at all. Both are the same fact -- the stated name is not the name
+    # the folder holds -- and the finding names it the same way on both.
+    parent, name = path.parent, path.name
+    try:
+        entries = os.listdir(parent)
+    except OSError:
+        entries = None
+    if entries is not None and name not in entries:
+        actual = [e for e in entries if e.lower() == name.lower()]
+        if actual:
+            raise Finding(
+                f"evidence row {item} names {relative!r}, which the folder "
+                f"spells {actual[0]!r}; the spelling is exact, and a filesystem "
+                "that ignores the difference is not this format agreeing to"
+            )
+        raise Finding(
+            f"{relative} is named by the manifest and is not in the bundle"
+        )
+
     try:
         info = path.lstat()
     except OSError:
@@ -699,20 +722,6 @@ def resolve_in_bundle(bundle, relative, item):
     if os.path.commonpath([root, real]) != root:
         raise Finding(
             f"{relative} resolves to {real}, which is outside this bundle"
-        )
-
-    parent, name = path.parent, path.name
-    try:
-        entries = os.listdir(parent)
-    except OSError:
-        entries = []
-    if name not in entries:
-        actual = [e for e in entries if e.lower() == name.lower()]
-        spelled = f", which the folder spells {actual[0]!r}" if actual else ""
-        raise Finding(
-            f"evidence row {item} names {relative!r}{spelled}; the spelling is "
-            "exact, and a filesystem that ignores the difference is not this "
-            "format agreeing to"
         )
     return path
 
