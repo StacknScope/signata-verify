@@ -28,6 +28,8 @@ python3 --version
 
 If macOS pops up a dialog offering to install developer tools, click **Install** and let it finish, then run the command again. If you'd rather not, [python.org](https://www.python.org/downloads/) has an installer. Anything that prints `Python 3.6.0` or higher is fine.
 
+**Invoke the verifier as `python3 verify-signata-log.py`, never as `./verify-signata-log.py`.** Every example below does. The script carries a `#!/usr/bin/env python3` line, and on macOS that resolves to Apple's developer-tools shim, which exits `1` with completely empty output when no interpreter has been selected. To anything reading the exit status, that is indistinguishable from this tool reporting a broken chain — the one confusion a verification tool must never cause. Naming the interpreter yourself removes it, and gives you the rule that makes the exit status trustworthy: **a real run of this script always prints something**, so a non-zero exit with no output at all did not come from the script.
+
 ---
 
 ## Try it
@@ -297,6 +299,7 @@ Worth being precise about what a clean result means here: it tells you the file 
 | ❌ `Chain broken at entry N: unchained entry after the chain started` | `1` | A line with no `seq`/`prev` turned up mid-chain. Something was inserted. |
 | ❌ `Entries missing between N and M` | `1` | `seq` skips. Entries were deleted from the middle. |
 | ⚠️ `Could not read log: ...` | `2` | Wrong path, or the file isn't readable. Not a verdict about integrity. |
+| ⚠️ `verify-signata-log.py: refusing to run -- ...` | `3` | The script was started by something it can't identify as a Python interpreter, so it declined to produce a verdict at all. Never a verdict about a log. [Why this exists](#what-you-need). |
 
 One further line accompanies a clean result rather than replacing it:
 
@@ -342,7 +345,7 @@ What the chain does buy you is real, and worth being accurate about: casual edit
 
 The gap just above — the newest entry has nothing pointing at it yet — has one narrower defense planned. It would sign that entry with a key generated inside a Secure Enclave, which never leaves it: not to a backup, not to iCloud, not to anywhere an attacker who has the log could also reach the key.
 
-> **No Signata release does this yet.** The mechanism is built and reviewed on Signata's side, and it is not connected — nothing in the shipping app creates that key, signs a head, or publishes one. The format and the tooling are specified ahead of it on purpose, so that a verifier written today is right on the day it turns on. **If you go looking for these entries in your own log you will not find them, and that is expected.** Until it ships, [what the chain doesn't prove](#what-this-does-not-prove) is the whole of the story: the newest entry is unprotected, and a wholesale rebuild isn't detectable from inside the file.
+> **Signata signs, on one occasion only, and does not publish.** A release signs the chain head when the user disarms by hand — never on a timer, at quit, or on an involuntary disarm — and only if the person authenticates at that moment, because the key sits in the Secure Enclave behind a presence check; a declined or unanswered prompt leaves the disarm done and no signature written, on purpose. The first hand disarm on a Mac also writes its one `signingKeyIntroduced`. **A log with no signature entries is a normal log** — nothing has hand-disarmed that Mac since this shipped — and a verifier must not report their absence as tampering. Publishing a head off the machine is still not built, so every signature here is one the same machine could have produced later; [what the chain doesn't prove](#what-this-does-not-prove) still governs everything after the most recently signed entry.
 
 Signing writes two more kinds into the same chain:
 
