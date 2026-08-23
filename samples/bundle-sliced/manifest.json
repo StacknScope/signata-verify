@@ -1,0 +1,60 @@
+{
+  "bundleFormat" : "signata-export/1",
+  "chainHead" : {
+    "coversSeq" : 8,
+    "digest" : "6f798931475435215f1ef9d547cb2dff89b99e354d3158c4468a80c81f4ad4a0",
+    "entriesAfterSignedHead" : 3,
+    "headSignatureIsOrphanedByTheSlice" : true,
+    "keyID" : "eeed3a91477a59ee",
+    "keyIntroductionIsInThisBundle" : false
+  },
+  "counts" : {
+    "filesIncluded" : 2,
+    "recordedDeleted" : 1,
+    "unchained" : 0,
+    "unreadableAtExport" : 0,
+    "withoutCaptureEntry" : 1
+  },
+  "evidence" : [
+    {
+      "byteCount" : 25,
+      "evidenceID" : "C1A7F430-9B52-4E08-8D61-4F0A2C93B7E5",
+      "evidenceKind" : "cameraPhoto",
+      "file" : "evidence/C1A7F430-9B52-4E08-8D61-4F0A2C93B7E5.jpg",
+      "sha256" : "53e9d5f4a02fe7614c812b2e283f1221088b9d1166d624aa9666f6b4cf305f24",
+      "standing" : "fileWithoutChainEntry"
+    },
+    {
+      "byteCount" : 23,
+      "capturedAtSeq" : 6,
+      "evidenceID" : "D2B8E541-0C63-4F19-9E72-5A1B3D84C6F0",
+      "evidenceKind" : "screenshot",
+      "file" : "evidence/D2B8E541-0C63-4F19-9E72-5A1B3D84C6F0.png",
+      "sha256" : "e374ac36f7b58e8fc65a265550d3977afa22eea49ccb9fb3e5278e5b6e257773",
+      "standing" : "fileWithChainEntry"
+    },
+    {
+      "cause" : "retention",
+      "evidenceID" : "E3C9F652-1D74-4A2B-8F83-6B2C4E95D701",
+      "evidenceKind" : "cameraPhoto",
+      "standing" : "recordedDeleted"
+    }
+  ],
+  "exportedAt" : "2026-08-22T14:31:47Z",
+  "generator" : "Signata 2.0.0",
+  "log" : {
+    "byteCount" : 2360,
+    "entryCount" : 6,
+    "file" : "security-events.jsonl",
+    "firstSeq" : 6,
+    "lastSeq" : 11,
+    "range" : {
+      "firstSeq" : 6,
+      "lastSeq" : 11,
+      "statedSourceFirstSeq" : 1,
+      "statedSourceLastSeq" : 11
+    },
+    "sha256" : "f20131d86487c88f9b4cdea6a4e5ae97ee52334490a9483f7d52806765d6f59e"
+  },
+  "statement" : "A snapshot of one Mac's Signata event log and the evidence files present when this bundle was made. Entries can fail to reach the log, and this bundle does not show what is missing."
+}

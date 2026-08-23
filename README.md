@@ -337,6 +337,8 @@ Every integrity mechanism has edges. Here are this one's, stated plainly rather 
 
 **A valid chain doesn't authenticate origin.** Verification confirms internal consistency. It does not establish which Mac produced the file or who was sitting at it.
 
+**A bundle is a snapshot, not an inventory.** It contains the log and the evidence files that were present when it was made. Evidence the log records as deleted is listed with no file; evidence captured before digests existed is listed as such. Nothing here establishes that a capture that is not listed did not happen.
+
 What the chain does buy you is real, and worth being accurate about: casual editing, accidental corruption, selective deletion and reordering all become detectable, and the cost of a convincing forgery goes up substantially. That's the claim. It is not a defense against a determined, well-resourced adversary, and it shouldn't be described as one.
 
 ---
@@ -406,6 +408,34 @@ Full mechanics — the exact signing payload, why the key is looked up by positi
 
 ---
 
+## Export bundles
+
+Signata can hand you the whole thing as a folder: the event log, the evidence files it records, a manifest naming what's there, and a plain-text note. It's called an export bundle, and there's a fourth checker for it.
+
+```bash
+python3 verify-signata-bundle.py path/to/signata-export-2026-08-22T14-22-01Z
+```
+
+```
+Bundle checked: signata-export/1
+  log      Chain intact: 11 entries verified (1-11)
+  head     signed at entry 8; 3 entries after it are chain-linked only (checked against the key this bundle introduces)
+  evidence 2 files re-hashed and matching the log; 1 recorded deleted
+  manifest agrees with the log
+```
+
+It does four things in a fixed order, and the order is the point: it walks the chain on the log's own bytes, checks the signed head if there is one it can check, re-hashes every evidence file and compares each one to the digest **the chain** recorded for it, and only then reads the manifest — against everything it already worked out without it. Nothing signs the manifest. It's an index, so it's checked last, and a manifest that disagrees with the log is a finding against the manifest.
+
+Two of those deserve spelling out, because neither is what you'd write first. The manifest is checked **in both directions**: every row against the chain, and every item the chain records against the rows. A manifest that omits a capture the log recorded reads as a clean bundle to anything that only walks the manifest — and the index those rows come from isn't chained or locked, so losing one is an accident as much as an attack. And the signed head's own digest is recomputed from the entry it names, in this bundle's copy of the log. Neither `verify-signata-log.py` nor `verify-signata-head.sh` does that — the format document says so about the first and the second only ever sees two values, never the line — so a genuine signature stays valid over a log rewritten underneath it. A bundle is the first place both are in the same room.
+
+A bundle can carry a contiguous slice of the log rather than all of it. That case has a trap in it worth knowing about: `verify-signata-log.py` requires a log's first entry to start from genesis, so run on a slice it reports a perfectly good export as broken. It is right to, for a whole log. The bundle checker walks a slice with that one rule relaxed and says which values it could not check. [`docs/export-bundle-format.md`](docs/export-bundle-format.md#slices) spells out all three ways a legitimate slice can be made to look like tampering, and what a checker does about each.
+
+**A bundle you have merely looked at still verifies.** `.DS_Store`, AppleDouble `._` sidecars and a `__MACOSX/` folder are ignored by name wherever they turn up — Finder and unzipping put them there, not somebody editing your evidence — and the checker lists which ones it ignored rather than passing over them in silence. Everything else the format doesn't name is a finding, at the top level and inside `evidence/` alike, so a second checker reading the same folder reaches the same verdict as this one. [`docs/export-bundle-format.md`](docs/export-bundle-format.md#what-a-checker-ignores-and-what-it-refuses) states the whole policy in one place.
+
+Four sample bundles are here — clean, one altered evidence byte, a slice, and one carrying a pre-2.6 photo that has no digest and never will — and [`test-bundle-samples.sh`](test-bundle-samples.sh) pins the exact output of all four. It also builds thirty-three more in a scratch directory, each one a bundle that got past an earlier draft of the checker, and pins what closes it.
+
+---
+
 ## Writing your own verifier
 
 Please do. A second implementation is worth more to you than our first one.
@@ -449,6 +479,8 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed in these tools, and when. The formats version separately. |
 | [`verify-signata-log.py`](verify-signata-log.py) | The log verifier. Standard library only. |
 | [`docs/event-log-format.md`](docs/event-log-format.md) | The log format specification. Canonical. |
+| [`verify-signata-bundle.py`](verify-signata-bundle.py) | The export bundle checker. Standard library only. Calls the two above it. |
+| [`docs/export-bundle-format.md`](docs/export-bundle-format.md) | The export bundle format specification. Canonical. |
 | [`samples/intact.jsonl`](samples/intact.jsonl) | A clean ten-entry log. |
 | [`samples/tampered.jsonl`](samples/tampered.jsonl) | The same log with entry 4 edited. |
 | [`samples/truncated.jsonl`](samples/truncated.jsonl) | The same log with entries 4 to 7 deleted. |
@@ -466,12 +498,17 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/head-malformed-signature-hex.txt`](samples/head-malformed-signature-hex.txt) | A signature that is not valid hex at all. |
 | [`samples/head-invalid-der-key.txt`](samples/head-invalid-der-key.txt) | An introduced key that is valid hex but not valid DER. |
 | [`samples/head-invalid-der-signature.txt`](samples/head-invalid-der-signature.txt) | A signature that is valid hex but not valid DER. |
+| [`samples/bundle-clean/`](samples/bundle-clean/) | A whole-log export bundle with a signed head that verifies, two evidence files and one item the log records as deleted. |
+| [`samples/bundle-altered/`](samples/bundle-altered/) | The same bundle with one byte of one evidence file changed. |
+| [`samples/bundle-sliced/`](samples/bundle-sliced/) | A contiguous range of the same log, cut so the head signature is orphaned. Verifies, and says why the head was not checked. |
+| [`samples/bundle-unchained/`](samples/bundle-unchained/) | The same bundle plus a pre-2.6 photo: a file with no digest anywhere and no chain entry. The ordinary shape of a Mac that has run a 1.4-era build. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
 | [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |
 | [`samples/sample-key.*`](samples/) | The throwaway keypair those were signed with, both halves. |
+| [`samples/bundle-key.*`](samples/) | The throwaway P-256 keypair the sample bundles' chain head was signed with, both halves. |
 
-Every push runs all three verifiers against all of the samples and checks they produce the exact output printed above, so this README can't quietly drift out of step with the tools.
+Every push runs all four verifiers against all of the samples and checks they produce the exact output printed above, so this README can't quietly drift out of step with the tools.
 
 ---
 

@@ -19,6 +19,118 @@ opening a file — a different reason for the same code, not an inconsistency);
 `3` when it refuses to run, which is never a verdict about a log. Session
 state has never affected any of them and does not now.
 
+`verify-signata-bundle.py`, added in the top entry, uses the same four
+codes for the same four things — a finding is `1`, an unreadable bundle is `2`,
+and a refusal to run is `3` — so a caller that already reads one of these
+tools reads all of them the same way.
+
+## 2026-08-22 — export bundles: a new format document and a new tool
+
+**No existing tool changed.** `verify-signata-log.py`, `verify-signata-head.sh`
+and `verify-signata-license.sh` are byte-identical to the entries below, and so
+is every sample published before this one. That is the claim this whole
+addition rests on, so it was checked against the source rather than repeated by
+rote: `verify-signata-bundle.py` imports `verify-signata-log.py` and reports
+what it returns, and shells out to `verify-signata-head.sh` and reports what it
+prints. It carries no cryptography of its own. `test-bundle-samples.sh` pins
+that layering directly — it compares the bundle checker's `log` line against
+`verify-signata-log.py`'s own first line for the same file, and fails if they
+ever differ.
+
+**It does carry a second chain walk, for slices only, and says so.** Stating
+it the other way would have been the easier sentence and it would have been
+false. A slice cannot go through `verify-signata-log.py` at all — see below —
+so the bundle checker walks one itself, using that file's own `sha256_hex` and
+`GENESIS_PREV` rather than copies of them. Two of the published walk's rules
+are relaxed, both named in the format document; two of its reports are absent,
+also named there (pre-chain entries, which a slice cannot legitimately hold,
+and session pairing, which a cut can falsify). A whole-log bundle gets the
+published verdict entire, every line of it.
+
+**No log format changed either.** Nothing in an export bundle is a new `kind`,
+a new `detail` member, or a new rule about `seq` or `prev`.
+[`docs/event-log-format.md`](docs/event-log-format.md) stays at 2.6. **A bundle
+is a container for a 2.6 log, not a revision of one**, and there is deliberately
+no chain entry recording that an export happened — a reader of this changelog
+looking for a 2.7 will not find one, and nothing is missing.
+
+### Added — the format: `signata-export/1`
+
+[`docs/export-bundle-format.md`](docs/export-bundle-format.md) specifies the
+bundle completely enough to write an independent checker: the four files, the
+manifest's members, the six evidence standings, and the order the four checks
+run in. That order is the part worth reading if nothing else is: **nothing signs
+the manifest and nothing chains it**, so the manifest is an index and is checked
+last, against the log, the head and the re-hashed files — all three derived
+without believing a word of it.
+
+### Added — the tool: `verify-signata-bundle.py`
+
+Standard library only, like the log verifier, and standalone for the same
+reason. Four sample bundles come with it: `samples/bundle-clean/`, which
+verifies; `samples/bundle-altered/`, one evidence byte changed, which exits `1`
+and names the file; `samples/bundle-sliced/`, a contiguous range, which
+verifies and reports what it could not check; and `samples/bundle-unchained/`,
+carrying a pre-2.6 photo that has no digest and never will, which verifies and
+says there was nothing to compare it against.
+
+**Two checks in it exist because nothing else in this repository performs
+them.** The manifest is checked in both directions — every row against the
+chain, *and* every item the chain records against the rows, so a bundle that
+quietly drops a recorded capture is a finding rather than a clean verdict. And
+the signed head's `detail.digest` is recomputed from the entry at
+`detail.coversSeq` in the bundle's own log: `verify-signata-head.sh` only ever
+holds those two values and never opens the line they name, and
+`docs/event-log-format.md` states outright that the log verifier does not check
+the correspondence either. A bundle is the first artefact that holds the
+signature and the bytes at once.
+
+**A bundle that has been opened in Finder still verifies.** `.DS_Store`,
+AppleDouble `._` sidecars and a `__MACOSX/` directory are ignored by name at
+every level — the bundle's own folder and `evidence/` alike — and named in a
+notice rather than passed over in silence. A recipient who did nothing but look
+at a folder before checking it must not be told it had been tampered with.
+**Every other entry the format does not name is a finding, at both levels**, so
+two independent checkers reading the same bytes reach the same verdict rather
+than each drawing its own line; `docs/export-bundle-format.md` states the whole
+policy in one section, and the checker reads the top level to enforce it.
+
+### The slice, and the trap in it
+
+A bundle may carry a contiguous `seq` range rather than a whole log, and there
+are three ways a legitimate range export can be made to look like tampering.
+Two of them are properties of tools in this repository, behaving correctly:
+
+- **`verify-signata-log.py` requires the first chained entry to start from
+  genesis**, and exits `1` on any slice that does not begin at `seq` 1. That is
+  the right rule for a whole log. A bundle checker that shelled out to it and
+  passed the exit code along would report an unaltered bundle as broken, which
+  is why `verify-signata-bundle.py` walks a slice itself, with that one rule
+  relaxed and the unchecked value named in its output. Everything else about
+  the walk — including the hashing, which is the log verifier's own function —
+  is unchanged.
+- **`verify-signata-head.sh` is `keyID`-scoped**, so a slice that cut away the
+  `signingKeyIntroduced` entry gets `INVALID` for a signature nobody touched.
+  The manifest states that condition as
+  `chainHead.headSignatureIsOrphanedByTheSlice`, and the checker skips the head
+  check and says why rather than reporting a failure. Given a log that does
+  introduce the key, `--key-source` finds the entry by the `keyID` the manifest
+  names and completes the check; the output says which of the two paths it took.
+
+The third is not a tool's behaviour but a claim: `statedSourceFirstSeq` and
+`statedSourceLastSeq` say what the full log's ends were at the moment of
+slicing, and nothing inside a slice can check them. They are reported as stated.
+
+### One thing this deliberately does not do
+
+**It does not verify that the bundle came from anywhere.** No chain entry
+records an export, so a bundle has no provenance visible from the inside, and
+two bundles made from the same machine an hour apart are indistinguishable on
+the chain's evidence. `docs/export-bundle-format.md` states that under *What a
+verified bundle proves, and what it does not*, beside the other two: the
+manifest is unsigned, and a range export's omitted entries are unknown to the
+verifier.
+
 ## 2026-08-22 — the verifier refuses to run rather than exit silently
 
 **One tool changed**: `verify-signata-log.py`. **No format changed.** This is
