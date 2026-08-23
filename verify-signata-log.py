@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+#
+# Invoke this as `python3 verify-signata-log.py <log>`, not as
+# `./verify-signata-log.py <log>`.
+#
+# The shebang above is a convenience, not a promise. On macOS
+# /usr/bin/env python3 resolves to Apple's developer-tools shim, which exits 1
+# with completely empty output when no interpreter has been selected -- which
+# is exactly what a genuine "this log does not verify" looks like to anything
+# reading the exit status. Naming the interpreter at the call site is the only
+# thing that closes that, because when the shim answers, nothing in this file
+# has run.
 """Verify the integrity of a Signata event log.
 
 Standalone by design: this depends only on the Python standard library and
@@ -13,6 +24,8 @@ Exit codes:
     1  chain broken, entries are missing, or a chainHeadSigned entry names a
        signing key this log never introduces
     2  the log could not be read
+    3  this file refused to run, because it cannot identify the interpreter
+       running it -- a refusal, never a verdict about a log
 
 A chainHeadSigned entry carries an ECDSA signature, and checking that
 signature needs cryptography this file deliberately does not have -- see
@@ -26,6 +39,15 @@ changes no `prev` anywhere.
 
 A log that ends while Signata was still running is reported as an extra line
 and still exits 0. That is a finding about the recording, not about the chain.
+
+On refusing to run: the exit-3 check below is narrow, and what it cannot do is
+worth stating beside what it can. It cannot catch the shim described above the
+docstring, because in that case nothing here executes at all. What this file
+does guarantee is the property a caller can actually rely on -- every exit it
+produces prints something first, on stdout or on stderr -- so a non-zero exit
+with no output did not come from here. There is no interpreter-version guard
+either, and deliberately none: this file's own syntax requires Python 3.6, so
+an older interpreter fails at parse time, loudly, before any guard could run.
 """
 
 import hashlib
@@ -33,6 +55,33 @@ import json
 import sys
 
 GENESIS_PREV = "0" * 64
+
+# Distinct from 1 (a verdict about a log) and from 2 (a log that could not be
+# read) because a refusal to run is neither. See interpreter_refusal().
+EXIT_NO_INTERPRETER = 3
+
+
+def interpreter_refusal():
+    """Why this file must not run where it finds itself, or None if it may.
+
+    Narrow on purpose. `sys.executable` is empty or absent when Python cannot
+    determine the program it is running as -- an embedded or otherwise
+    non-standalone host -- and a tool whose whole job is to be checkable
+    should not produce a verdict from a place it cannot name.
+
+    This does **not** catch the macOS shim case in the comment at the top of
+    this file, and nothing in this file can: when the shim answers, no code
+    here has run. The rule that covers that case is a rule about output rather
+    than a check -- every exit this file produces prints something first, so a
+    silent non-zero exit is never this tool's verdict -- and it is the reason
+    this refusal prints to stderr rather than returning quietly.
+    """
+    if not getattr(sys, "executable", None):
+        return (
+            "the interpreter running this file cannot name its own "
+            "executable, so this is not a Python this tool can vouch for"
+        )
+    return None
 
 
 def sha256_hex(line: str) -> str:
@@ -280,6 +329,16 @@ def verify(lines):
 
 
 def main(argv):
+    refusal = interpreter_refusal()
+    if refusal is not None:
+        print(
+            f"verify-signata-log.py: refusing to run -- {refusal}. Invoke it "
+            "as `python3 verify-signata-log.py <path-to-log>`. This is a "
+            "refusal to run, not a verdict about any log.",
+            file=sys.stderr,
+        )
+        return EXIT_NO_INTERPRETER
+
     if len(argv) != 2:
         print(__doc__.strip(), file=sys.stderr)
         return 2
