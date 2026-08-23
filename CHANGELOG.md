@@ -8,13 +8,226 @@ The log and licence **formats** version separately, in
 a tool *prints*; a change there alters what a log or licence *is*. Nothing in
 this file has ever changed the second kind.
 
-Exit codes have never changed: `0` for an intact chain, a pre-chain-only log,
-or an empty log (`No events`); `1` for a broken chain, missing entries, or (as
-of the entry below) a `chainHeadSigned` entry naming a key this log never
-introduces; `2` when the log can't be read, and also when the tool is invoked
-with the wrong number of arguments (it prints its own usage and exits `2`
-without ever opening a file — a different reason for the same code, not an
-inconsistency). Session state has never affected them and does not now.
+Exit codes have changed exactly once, in the 2026-08-22 entry below, which
+added `3`: the tool refusing to run at all. The rest are as they have always
+been. `0` for an intact chain, a pre-chain-only log, or an empty log
+(`No events`); `1` for a broken chain, missing entries, or — as of version
+2.1 — a `chainHeadSigned` entry naming a key this log never introduces; `2`
+when the log can't be read, and also when the tool is invoked with the wrong
+number of arguments (it prints its own usage and exits `2` without ever
+opening a file — a different reason for the same code, not an inconsistency);
+`3` when it refuses to run, which is never a verdict about a log. Session
+state has never affected any of them and does not now.
+
+## 2026-08-22 — the verifier refuses to run rather than exit silently
+
+**One tool changed**: `verify-signata-log.py`. **No format changed.** This is
+about how the verifier is invoked and what it does when it cannot vouch for
+where it is running; nothing about any log, any entry or any verdict moves.
+The format revision published the same day is the entry below it.
+
+**The trap, stated as it was found.** The script carries
+`#!/usr/bin/env python3`. On macOS that resolves to Apple's developer-tools
+shim, and when no interpreter has been selected the shim **exits `1` with
+completely empty output**. So a caller that runs `./verify-signata-log.py
+some.jsonl` and reads the exit status sees a non-zero exit and no output —
+which is exactly what a genuine "this log does not verify" looks like. In a
+tool whose entire job is telling a true verdict from a false one, that is the
+worst direction for an ambiguity to point, and it is why this is a change
+rather than a note.
+
+**What changed.**
+
+- **The README says to invoke it as `python3 verify-signata-log.py`**, in the
+  section about what you need, with the reason. Every example in it already
+  did; the instruction was the part that was missing.
+- **The script says the same thing beside its own shebang**, so the next
+  reader of the file meets the warning where the trap is rather than in
+  another document.
+- **The script refuses to run, with a new exit code `3` and a message on
+  stderr**, when it cannot identify the interpreter running it.
+
+**And what it cannot close, said plainly.** The shim case is not detectable
+from inside the file, because in that case nothing in the file has run. The
+exit-3 check is narrower than that: it catches a host that cannot name its own
+executable, which is not a Python this tool should produce a verdict from. What
+the change actually makes true for a caller is the rule rather than the check:
+**every exit this script produces prints something first**, on stdout or on
+stderr, so a non-zero exit with no output at all is never this script's
+verdict. There is no interpreter-version guard, deliberately: the file's own
+syntax requires Python 3.6, so an older interpreter fails at parse time,
+loudly, before any guard could run.
+
+`./test-samples.sh` is unchanged and passes unchanged — it has always named
+`python3` itself, through `PYTHON="${PYTHON:-python3}"`.
+
+### Unaffected
+
+Every verdict, every message, and exit codes `0`, `1` and `2`. No log's result
+changes, and no log's exit code changes. `verify-signata-head.sh` and
+`verify-signata-license.sh` are untouched.
+
+## 2026-08-22 — format 2.6: surroundings, evidence digests, capture runs
+
+**This format revision changes no tool.** Nothing in it needs a line of
+`verify-signata-log.py` or `verify-signata-head.sh`, and neither gets one for
+it. The one tool change shipping the same day is recorded in this file's other
+2026-08-22 entry: it is about how the verifier is *invoked*, not about
+anything in a log, and it would have been made whether or not this revision
+existed.
+
+The reason no tool changed, stated against the source rather than by rote:
+`verify-signata-log.py` reads exactly two `detail` members — `detail.sessionID`,
+to pair `sessionStarted` with `sessionEnded`, and `detail.keyID`, for the
+head-key provenance check version 2.1 added — and reaches both only after a
+`kind` test. It reads **no other `detail` member on any kind**, so every member
+this version adds is invisible to it, and every kind this version adds is an
+unrecognised kind it already handles correctly by verifying the line and
+ignoring what it means. None of the three additions carries cryptographic
+material or a cross-entry invariant, so there is nothing new for a verifier to
+check — unlike version 2.1's head-key provenance, which did need code.
+
+**That is demonstrated, not asserted.** Three new samples —
+[`samples/bluetooth-and-power.jsonl`](samples/bluetooth-and-power.jsonl),
+[`samples/evidence-entries.jsonl`](samples/evidence-entries.jsonl) and
+[`samples/interval-capture.jsonl`](samples/interval-capture.jsonl), of
+seven, seven and nine entries — carry the new entries of one addition each. Run
+through the unmodified verifier each reports `Chain intact` and exits `0`, and
+`./test-samples.sh` now pins all three. If any of those checks ever needs a
+code change to pass, the additive-over-2.5 claim below is false.
+
+**Three additions in one revision rather than three.** They were specified
+together because they are one release's vocabulary, and publishing a spec three
+times for one reader is three chances to publish it twice. Nothing about them
+interacts except that a capture run's captures write the evidence entries.
+
+### Added — the format: Bluetooth pairing and the power adapter
+
+Two signals a person standing at the Mac produces and a remote attacker does
+not, in four kinds that carry no `detail` at all: **`bluetoothPaired`**,
+**`bluetoothUnpaired`**, **`powerAdapterAttached`** and
+**`powerAdapterDetached`**.
+
+Both halves come with the sentence a reader would otherwise get wrong.
+**A pairing is not a connection** — Signata does not record connections or
+reconnections at all, so headphones returning to range produce nothing, and the
+absence of these entries is evidence only that no bond was created or removed
+while Signata was running. **The adapter entries describe the power source, not
+the battery** — a battery draining across any number of percentage points
+produces no entry; only a change of the providing source does. Pairing state is
+read by polling rather than by notification, so a pairing created and removed
+between two readings leaves no entry, and pairings that change while Signata is
+not running are invisible: the paired set is re-baselined at launch.
+
+### Added — the format: `evidenceCaptured` and `evidenceDeleted`
+
+Evidence Mode's camera photographs and screenshots are fingerprinted as they
+are written, and the fingerprint goes into the chain:
+
+- **`evidenceCaptured`**, carrying `detail.evidenceID` (which item),
+  `detail.evidenceKind` (`cameraPhoto` or `screenshot`),
+  `detail.evidenceDigest` (SHA-256 of the file's bytes as written) and, when an
+  event triggered the capture, `detail.eventID`. No image, no thumbnail, no file
+  name, no path and nothing about what the capture shows.
+- **`evidenceDeleted`**, carrying `detail.evidenceID` and `detail.cause` — one
+  of `retention`, `cap` or `user`, the first two of which are new `cause`
+  tokens.
+
+**`evidenceDigest` is deliberately not `digest`.** This format already has a
+`digest` member and it means the SHA-256 of a *chain entry* a signed head
+covers. One hashes a line in this file, the other a photograph that is not in
+this file at all, and where being wrong about which bytes were hashed is the
+whole of the mistake, a field name should not need `kind` to disambiguate it.
+
+**`eventID` is absent when nothing triggered the capture, and its absence names
+no producer.** An eventless capture is ordinarily an interval capture, but a
+capture taken by hand from Signata's own developer menu is eventless too, and
+nothing recorded anywhere distinguishes the two. The link also runs backwards
+by necessity rather than by preference: a triggering event's entry is sealed and
+hashed before the capture it triggers is dispatched, and this format never
+rewrites a line, so the capture's entry names the event and not the other way
+round.
+
+### Added — the format: `intervalCaptureStarted` and `intervalCaptureStopped`
+
+Evidence Mode can photograph on a fixed interval while armed, under its own
+opt-in. Each capture run is bracketed rather than each capture recorded — at the
+one-minute cadence a per-capture entry would be 1,440 entries a day, and a log
+an auditor has to read through is worth less than one they can use.
+
+- **`intervalCaptureStarted`**, carrying `detail.captureRunID` and
+  `detail.cadenceSeconds` — the interval in seconds, as a string, so a reader
+  can tell a fifteen-minute run from a one-minute one without reconstructing
+  settings history.
+- **`intervalCaptureStopped`**, carrying `detail.captureRunID` and nothing
+  else. It does not say why the run stopped: publishing a token for each reason
+  would mean publishing a closed set ahead of an application that does not write
+  one, and the reason ordinarily sits beside it as a `disarmed`,
+  `settingChanged` or `sessionEnded` entry.
+- **Two `settingChanged` identifiers** — `evidence.intervalCapture`, `on`/`off`,
+  and `evidence.intervalCaptureCadence`, a number of seconds written as a
+  string. The closed set goes from twenty-two to twenty-four.
+
+**`captureRunID` is deliberately not `runID`**, because this format already
+uses *run* for a run of the Signata process — that is what `detail.sessionID`
+identifies. A capture run and a Signata session are different spans, and a
+capture run outlives the session that starts it: the cadence is on disk and the
+next armed launch continues the same run rather than starting a new one, so a
+start and its stop can sit either side of a session boundary. That is why the
+pairing needs an identifier rather than a position.
+
+### Added — the rule: a digest in the log is a claim, not a verification
+
+The load-bearing part of this version, and it is version 2.5's rule pointed at
+a third claim. A verifier **must not** treat an `evidenceCaptured` entry as
+evidence that the file it names was ever captured, must not let one suppress or
+soften any finding, and no entry of either new kind may change an exit code.
+
+The claim and the thing it claims about live in the same file. This log is
+append-only and anyone who can write it can append an `evidenceCaptured` entry
+naming any digest they like, for a file that never existed; nothing about the
+entry re-performs the hashing, and a reader holding only the log cannot
+re-perform it either, because the bytes it fingerprints are not in here. What
+the digest is worth is narrower and real: given the file **and** the log, a
+reader can hash the file and see whether the two still agree, and an attacker
+who alters an evidence file without also rewriting this log leaves them
+disagreeing.
+
+**Nothing may ever backfill one**, which is the same rule this repository
+already states about pre-chain entries: having an application retroactively
+hash its own past evidence is precisely the operation this format exists to
+detect. Evidence captured before 2.6 has no `evidenceCaptured` entry and never
+will. It is unchained evidence, not failed evidence.
+
+### Added — the rule: two more places absence is not evidence
+
+Both new feature sections carry the best-effort rule this format states for
+`sessionEnded`, `authorizationChallenged` and `remoteCommand`, because DEF-07 is
+open and no chain write is guaranteed. The absence of an `evidenceCaptured`
+entry is no evidence that no capture happened; the absence of a capture-run
+entry is no evidence that no capture occurred. A run whose start entry was
+dropped looks exactly like a run that never began, while its captures' own
+entries may have landed perfectly well — captures belonging to no run is a
+shape a verifier must not report as a defect.
+
+Stated with it, because a reader will go looking: **skipped captures are not in
+this log at all.** They go to a plain `camera-skips.json` beside the evidence,
+which **is not tamper-evident** and must never be read as though it were. A
+six-hour clamshell run at the one-minute cadence is 360 skips, none of which
+are in the chain.
+
+### Unaffected
+
+`seq`, `prev`, how a line is hashed, the chain verification algorithm, the
+session-pairing walk, exit codes, and every field and kind that predates this
+entry. A verifier written against version 1 verifies a 2.6 log and reaches the
+same verdict about its integrity — which is checked against three samples
+rather than argued.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires. Nothing shipping today writes any
+of the eight new kinds; a log that does not contain them is not missing
+anything.
 
 ## 2026-08-14 — format 2.5: remote command entries
 

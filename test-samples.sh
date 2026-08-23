@@ -58,6 +58,16 @@ check one-earlier.jsonl   0 "Chain intact: 5 entries verified (1-5)"
 # additive-over-2.4 claim in the format document is false.
 check remote-commands.jsonl 0 "Chain intact: 5 entries verified (1-5)"
 
+# Format 2.6's three additions, one sample each, through the same verifier and
+# for the same reason the line above exists. Eight new kinds and six new
+# detail members between them, and this tool reads not one of them: it keys off
+# `kind` and reads only `detail.sessionID` and `detail.keyID`. If any of these
+# three ever needs a code change to pass, the format document's
+# additive-over-2.5 claim is false.
+check bluetooth-and-power.jsonl 0 "Chain intact: 7 entries verified (1-7)"
+check evidence-entries.jsonl   0 "Chain intact: 7 entries verified (1-7)"
+check interval-capture.jsonl   0 "Chain intact: 9 entries verified (1-9)"
+
 # The hash chain here is fully intact -- every prev matches. What's wrong is
 # structural, not cryptographic: the chainHeadSigned entry names a keyID no
 # signingKeyIntroduced entry ever introduced. Checkable with no OpenSSL and

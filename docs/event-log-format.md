@@ -1,11 +1,11 @@
 # Signata Event Log Format
 
-**Version 2.5. Status: stable as of 2026-08-14.**
+**Version 2.6. Status: stable as of 2026-08-22.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
 about `seq`, `prev`, or how a line is hashed. A verifier written against
-version 1 verifies a version 2.5 log correctly and reports the same verdict
+version 1 verifies a version 2.6 log correctly and reports the same verdict
 about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
@@ -47,6 +47,11 @@ an existing line.
 
 `context` members, all optional: `batteryPercent` (integer), `wifiSSID`
 (string), `machineName` (string), `userName` (string), `wakeReason` (string).
+
+Signata writes every UUID string here — `id`, the members of `evidenceIDs`, and
+the UUID-typed `detail` members below — as Foundation emits it, uppercase
+hexadecimal and hyphenated, and a verifier compares them byte for byte rather
+than case-folding.
 
 A verifier must tolerate unknown fields and unknown `kind` values. Only `seq`
 and `prev` matter for integrity.
@@ -92,11 +97,10 @@ author must follow on meeting one, are in [Failed writes](#failed-writes) —
 read that rule before treating one of these entries as an explanation for
 anything.
 
-**What happened to the chain itself.** Added in version 2.1, and **not yet
-written by any Signata release** — see the note at the head of
-[Chain-head anchoring](#chain-head-anchoring). Specified so that a verifier
-written today is correct on the day they appear. They close part of the gap
-described in
+**What happened to the chain itself.** Added in version 2.1, and written by a
+release only on a hand disarm — see the note at the head of
+[Chain-head anchoring](#chain-head-anchoring) for exactly when they appear and
+why their absence is normal. They close part of the gap described in
 [What the chain does and does not prove](#what-the-chain-does-and-does-not-prove):
 
 | `kind` | Meaning |
@@ -143,6 +147,66 @@ Read [Remote commands](#remote-commands) before treating any of these
 entries as evidence — in particular before reading an `accepted` one as
 evidence of anything at all.
 
+**What happened to the machine's physical surroundings.** Added in
+version 2.6. Two signals a person standing at the Mac produces and a
+remote attacker does not:
+
+| `kind` | Meaning |
+| --- | --- |
+| `bluetoothPaired` | A Bluetooth device gained a pairing with this Mac |
+| `bluetoothUnpaired` | A Bluetooth device's pairing with this Mac was removed |
+| `powerAdapterAttached` | The Mac began drawing power from its adapter |
+| `powerAdapterDetached` | The Mac stopped drawing power from its adapter |
+
+All four are ordinary chained entries, with an ordinary `seq` and `prev`,
+and none of them carries a `detail` object.
+
+**`bluetoothPaired` is not a connection.** Signata does not record
+Bluetooth connections or reconnections at all — not recorded and
+suppressed, not collected. Headphones returning to range produce nothing.
+A verifier author must not read the absence of these entries as evidence
+that no Bluetooth device was near the Mac; it is evidence only that no
+bond was created or removed while Signata was running.
+
+**`powerAdapterAttached` and `powerAdapterDetached` describe the power
+source, not the battery.** A battery charging or draining across any
+number of percentage points produces no entry. Only a change of the
+*providing source* does.
+
+Pairing state is read by polling, not by notification: macOS publishes no
+pairing notification, only connect and disconnect. So a pairing created
+and removed entirely between two readings leaves no entry, and pairings
+that change while Signata is not running are invisible — the paired set is
+re-baselined at launch rather than compared against the last run. Absence
+is not evidence.
+
+**What happened to the evidence Signata captured.** Added in version 2.6.
+Evidence Mode writes camera photographs and screenshots to disk; these two
+kinds are how the chain records that it did, and that one was later removed:
+
+| `kind` | Meaning |
+| --- | --- |
+| `evidenceCaptured` | An evidence file was written, and this is the fingerprint of its bytes |
+| `evidenceDeleted` | An evidence file was deleted, and this is what deleted it |
+
+Both are ordinary chained entries. Their `detail` vocabulary is in
+[Evidence in the chain](#evidence-in-the-chain) below, along with the rule
+that a digest this log claims for itself is a claim rather than a check
+anyone can re-perform.
+
+**What happened while Signata was photographing on an interval.** Added in
+version 2.6. Evidence Mode can optionally capture on a fixed interval rather
+than only when something happens, and each run of that is bracketed:
+
+| `kind` | Meaning |
+| --- | --- |
+| `intervalCaptureStarted` | A capture run began, at the cadence the entry names |
+| `intervalCaptureStopped` | That capture run ended |
+
+Both are ordinary chained entries. What they carry, what is deliberately not
+in them, and why the absence of either proves nothing, are in
+[Interval capture](#interval-capture) below.
+
 **A verifier that does not recognise a kind must still verify the chain.**
 These are ordinary chained entries with ordinary `seq` and `prev` fields. A
 reader that has never heard of `entitlementChanged` still hashes the line and
@@ -158,10 +222,10 @@ optional and every member is a string.
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-two setting identifiers below, or one of the five protected actions |
+| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-four setting identifiers below, or one of the five protected actions |
 | `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
 | `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
-| `cause` | What caused a state change | `user`, `schedule`, `sleep`, `entitlement`, `remote` |
+| `cause` | What caused a state change; on `evidenceDeleted`, what deleted the file | `user`, `schedule`, `sleep`, `entitlement`, `remote`, `retention`, `cap` |
 | `sessionID` | Ties a session start to its end; on `logWriteFailed`, names the earlier run the entry is about and ties nothing | opaque string, unique per run |
 | `outcome` | Result of an attempted action | `clean`, `unclean`, `incomplete`, `unknown`, `unreadable`, `unwritable`; on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable`; or — on `remoteCommand` only — `accepted`, `refused` |
 | `failureCount` | On `logWriteFailed`, how many writes reported failure in the run it names | a decimal string |
@@ -175,6 +239,12 @@ optional and every member is a string.
 | `keyID` | Identifies the signing key involved — names it, is not it | 16-character lowercase hex |
 | `coversSeq` | The `seq` of the chain entry a signed head's signature covers | decimal string |
 | `publicKey` | The public key a `signingKeyIntroduced` entry records | DER-encoded (X.509 SubjectPublicKeyInfo), lowercase hex |
+| `evidenceID` | On `evidenceCaptured` and `evidenceDeleted`, which evidence item the entry is about | UUID string |
+| `evidenceKind` | On `evidenceCaptured`, what was captured | `cameraPhoto` or `screenshot` |
+| `evidenceDigest` | On `evidenceCaptured`, SHA-256 of the captured file's bytes as written | 64-character lowercase hex |
+| `eventID` | On `evidenceCaptured`, the `id` of the entry whose event triggered the capture; absent when none did | UUID string |
+| `captureRunID` | On `intervalCaptureStarted` and `intervalCaptureStopped`, which capture run | opaque string, unique per capture run |
+| `cadenceSeconds` | On `intervalCaptureStarted`, how long that run waits between captures | seconds, as a decimal string |
 
 Two rules a verifier can rely on:
 
@@ -204,9 +274,10 @@ example — an implementer has nowhere else to enumerate it from. A
 | Group | Identifiers |
 | --- | --- |
 | Triggers | `trigger.wakeSleep`, `trigger.lockUnlock`, `trigger.usb`, `trigger.volume`, `trigger.display`, `trigger.audioOutput` |
-| Evidence capture | `evidence.camera`, `evidence.screenshot` |
+| Evidence capture | `evidence.camera`, `evidence.screenshot`, `evidence.intervalCapture` |
 | Evidence limits | `evidence.retentionDays`, `evidence.storageCapMB` |
 | Evidence mode | `evidence.screenshotMode` |
+| Evidence cadence | `evidence.intervalCaptureCadence` |
 | Delivery channels | `delivery.telegram`, `delivery.webhook` |
 | App behaviour | `setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake` |
 | Authentication | `setting.requiresAuthorizationToStop` |
@@ -218,9 +289,16 @@ remote-command settings move between `on` and `off`. The two evidence limits
 are numbers written as strings. `evidence.screenshotMode` moves between the
 named modes `primaryOnly` and `allDisplaysStitched` — a token rather than the
 number the application stores internally, because a reader meeting `"to":"1"`
-years from now has no way to learn what `1` meant. The three `rules.*`
-identifiers and `remote.pairing` move to `reconfigured` and carry no
-before-value, for the reasons given below.
+years from now has no way to learn what `1` meant.
+`evidence.intervalCaptureCadence` is a number of **seconds**, written as a
+string, for the reason the two evidence limits are numbers rather than named
+modes: `"to":"900"` is a fifteen-minute interval and stays legible as one,
+where a mode token would leave a reader needing this document in hand. Its
+companion switch, `evidence.intervalCapture`, is an ordinary `on`/`off`
+setting and sits with the other evidence-capture switches above;
+[Interval capture](#interval-capture) describes what the two turn on. The
+three `rules.*` identifiers and `remote.pairing` move to `reconfigured` and
+carry no before-value, for the reasons given below.
 
 Three of these deserve a word, because a reader could otherwise mistake them
 for cosmetic preferences:
@@ -253,7 +331,7 @@ for cosmetic preferences:
 
 **`setting` means different things on different kinds, and `kind` is what
 disambiguates.** A `settingChanged` entry's `setting` is one of the
-twenty-two identifiers above. An `authorizationChallenged` entry's `setting`
+twenty-four identifiers above. An `authorizationChallenged` entry's `setting`
 is one of the five protected actions below. A `remoteCommand` entry carries no
 `setting` at all. The vocabularies do not overlap, but a verifier should key
 off `kind` rather than off the token's shape.
@@ -785,6 +863,282 @@ None of this is a chain-integrity problem. Nothing is corrupted, no `seq` is
 skipped, and a log missing any number of these entries verifies intact,
 correctly, because the entries never existed in the file.
 
+## Evidence in the chain
+
+Version 2.6. Signata's optional Evidence Mode captures camera photographs and
+screenshots. Until this version the chain said nothing about them: the files
+sat on disk, an ordinary index beside them named what had been taken, and both
+were rewritable by anyone who could write them. Version 2.6 puts the
+fingerprint of each captured file into the chain when it lands, and records
+each deletion there too, so that three facts a reader needs to tell apart stop
+rendering identically — *this file is the one that was captured*, *this file
+was deleted and here is why*, and *this file is gone and nothing says so*.
+
+**What is not in these entries.** No image, no thumbnail, no file name, no
+path, no dimensions, no camera identity, and nothing about what any capture
+shows. An `evidenceCaptured` entry says a capture of a stated kind landed,
+names it, and gives the fingerprint of its bytes. That is the whole of it.
+
+### Fields
+
+`evidenceCaptured` is an ordinary chained entry — ordinary `seq`, ordinary
+`prev`, hashed like any other line — carrying a `detail` object with three
+members, or four when an event triggered the capture:
+
+| Field | Meaning |
+| --- | --- |
+| `evidenceID` | The item this entry is about, a UUID string. |
+| `evidenceKind` | `cameraPhoto` or `screenshot`. |
+| `evidenceDigest` | SHA-256 of the file's bytes as written, lowercase hex. |
+| `eventID` | The `id` of the entry in this log whose event triggered the capture. **Present only when one did** — see below. |
+
+`evidenceDeleted` carries two:
+
+| Field | Meaning |
+| --- | --- |
+| `evidenceID` | The item that was deleted, naming what its `evidenceCaptured` entry named. |
+| `cause` | What deleted it — `retention`, `cap` or `user`. |
+
+No other `detail` member is ever present on either kind. In particular there
+is no `from`, no `to`, no `sessionID` and no `outcome`: neither entry
+describes a before-and-after pair, and neither reports an attempt that could
+have ended another way.
+
+`summary` is human-readable and carries the same facts in prose — an
+`evidenceDeleted` entry's summary names the cause, the way a refused
+`remoteCommand` entry's names the refusal reason. **A verifier must read
+`detail`, never parse `summary`**; the prose is not part of this
+specification's guarantees and may be reworded or localized.
+
+**`evidenceDigest` is deliberately not `digest`.** This document already has a
+`digest` member and it means something else: the SHA-256 of a *chain entry*
+that a signed head covers. The two hash different objects — one a line in this
+file, one a photograph that is not in this file at all — and a reader who
+mixed them up would be wrong about the one thing this section exists to state.
+Same reasoning as `coversSeq` in
+[`coversSeq` and `publicKey`](#coversseq-and-publickey): where being wrong
+about which bytes were hashed is the whole of the mistake, a name should not
+need `kind` to disambiguate it.
+
+**The subject is in `detail.evidenceID`, not in the entry's top-level
+`evidenceIDs` array.** `evidenceIDs` means *this event caused these captures*.
+An `evidenceCaptured` entry is the record of a capture, not its cause, so a
+reader building an event-to-evidence map from that array must not find the
+record itself in it. Both new kinds carry their subject in `detail`.
+
+### `eventID`, and the direction the link runs
+
+**The link runs backwards, and it has to.** A triggering event's own entry is
+sealed and hashed before the capture it triggers is dispatched, and this format
+never rewrites a line — so that entry cannot name an item that did not exist
+when it was written. `eventID` on the capture's entry is how the two are tied
+together: from the later entry to the earlier one, which is the only direction
+an append-only chain allows. A reader looking for the evidence belonging to an
+event searches the captures for that event's `id`, rather than reading a list
+off the event.
+
+`eventID` is **absent** when nothing triggered the capture.
+
+**Absent means the capture had no triggering event. It does not name the
+producer, and it is not a loss.** A capture with no event is ordinarily an
+interval capture — see [Interval capture](#interval-capture) — but it is not
+only that: a capture taken by hand from Signata's own developer menu also has
+no event, and nothing recorded anywhere distinguishes the two. So a missing
+`eventID` must not be read as *the schedule took this*, and must not be read
+as *the event was lost* either. Those are three different claims and this
+field supports only the weakest of them.
+
+An `eventID` naming an entry that is **not** in this log is a different thing
+and it is a real observation about the recording: the entry it names was
+dropped (see below) or removed. It is not a chain defect, and it must not
+change an exit code.
+
+### The three deletion causes
+
+| Token | What deleted the file |
+| --- | --- |
+| `retention` | The retention window elapsed — evidence older than `evidence.retentionDays` |
+| `cap` | The storage cap was reached — oldest first, until the folder is back under `evidence.storageCapMB` |
+| `user` | A person deleted it |
+
+`user` is the same token, carrying the same meaning, that `cause` already
+carries on an `armed` or `disarmed` entry: a person did this. `retention` and
+`cap` are new in version 2.6, and they are the only two `cause` tokens in this
+format that name housekeeping rather than an act.
+
+They are kept apart deliberately. *"This was deleted because the owner asked
+for a thirty-day window"* and *"this was deleted because the folder hit its
+ceiling"* are different facts about how much evidence a Mac is keeping, and
+one token for both would leave a reader unable to tell a window the owner
+chose from a machine quietly running out of room.
+
+### A digest in this log is a claim, not a verification
+
+**A verifier must not treat an `evidenceCaptured` entry as evidence that the
+file it names was ever captured, must not let one suppress, soften or explain
+away any finding, and no entry of either new kind may change an exit code.**
+
+That is a rule and not advice, and it is the rule
+[These entries record; they must not authorise](#these-entries-record-they-must-not-authorise)
+states for `remoteCommand`, pointed at a third claim. The reason is the same
+one both times: **the claim and the thing it claims about live in the same
+file.** This log is append-only and anyone who can write it can append an
+`evidenceCaptured` entry naming any digest they like, for a file that never
+existed. Nothing about the entry re-performs the hashing, and a reader holding
+only the log cannot re-perform it either — the bytes it fingerprints are not
+in here.
+
+What the digest is worth is narrower, and it is real. Given the file **and**
+the log, a reader can hash the file and see whether it still matches what the
+log recorded at capture; an attacker who alters an evidence file and does not
+also rewrite this log leaves the two disagreeing. An attacker who rewrites
+both is back to
+[a wholesale rebuild](#what-the-chain-does-and-does-not-prove), which this
+format has never claimed to detect.
+
+**Nothing may ever backfill one.** The digest is taken once, from the bytes as
+they were written, and the entry is written then. Hashing evidence at some
+later moment would produce an entry attesting to whatever the file contains
+now rather than to what was captured — which is the operation
+[Pre-chain history](#pre-chain-history) already names as precisely what this
+format exists to detect. Evidence captured before version 2.6 therefore has no
+`evidenceCaptured` entry and never will: it is unchained evidence, exactly as
+pre-chain entries are unchained history, and it is not failed evidence.
+
+### Capture and deletion entries are best effort
+
+**The absence of an `evidenceCaptured` entry is no evidence that no capture
+happened, and the absence of an `evidenceDeleted` entry is no evidence that no
+file was deleted.**
+
+Signata writes both with an append that does not retry — the same limit that
+already applies to `sessionEnded`, `authorizationChallenged` and
+`remoteCommand`. If the write fails the entry is gone and nothing later
+recovers it. A `logWriteFailed` entry at a later launch may record that a write
+of that kind was lost, and is itself best effort in turn; see
+[Failed writes](#failed-writes).
+
+Two further reasons the file can be silent about a capture, neither of them a
+loss: **Evidence Mode may have been off**, in which case there was nothing to
+capture and nothing to record; and **evidence older than version 2.6 has no
+entry**, for the backfill reason above.
+
+None of this is a chain-integrity problem. Nothing is corrupted, no `seq` is
+skipped, and a log missing any number of these entries verifies intact,
+correctly, because the entries never existed in the file.
+
+## Interval capture
+
+Version 2.6. Evidence Mode ordinarily photographs when something happens. It
+can also, under a separate opt-in — `evidence.intervalCapture` — photograph on
+a fixed interval while protection is armed, at a cadence the owner chooses.
+Each *capture run* is bracketed in the chain by two entries.
+
+**Why the run is what is recorded, rather than each capture.** At the
+one-minute cadence a chain entry per capture would be 1,440 entries a day, and
+a log an auditor has to read through is worth less than one they can use. So
+the run is bracketed — the start says a run began and at what cadence, the
+stop says it ended — and the per-capture record is the `evidenceCaptured`
+entry each capture writes for itself. See
+[Evidence in the chain](#evidence-in-the-chain).
+
+### Fields
+
+`intervalCaptureStarted` is an ordinary chained entry carrying a `detail`
+object with exactly two members:
+
+| Field | Meaning |
+| --- | --- |
+| `captureRunID` | Identifies this capture run; the matching stop carries the same value. |
+| `cadenceSeconds` | How long the run waits between captures, in seconds, as a decimal string. |
+
+`intervalCaptureStopped` carries `captureRunID` and nothing else.
+
+**The cadence is in the start entry on purpose.** A reader holding this file
+should be able to tell a fifteen-minute run from a one-minute one without
+reconstructing settings history from `settingChanged` entries elsewhere in the
+log. Two runs that are otherwise identical in the chain may have produced six
+captures or ninety.
+
+**Seconds, as a string, with the unit in the field name.** Every `detail`
+member in this format is a string, so the number is written as one, the same
+way `evidence.retentionDays` and `evidence.storageCapMB` are. The unit is in
+the name for the reason `evidence.screenshotMode` is a named mode rather than
+a number: a reader years from now must not have to guess what `"900"` counted.
+
+**`captureRunID` is deliberately not `runID`.** This format already uses the
+word *run* for a run of the Signata process — that is what `detail.sessionID`
+identifies, and what [Sessions](#sessions) is about. A bare `runID` beside it
+would leave a reader working out from `kind` which kind of run was meant. A
+capture run and a Signata session are different spans and neither contains the
+other.
+
+**A capture run outlives the session that started it, which is why it has an
+identifier at all.** Signata runs one capture run at a time, and a run is not
+ended by a quit or a crash: the cadence is recorded on disk, and the next time
+protection is armed the same run is picked up rather than a new one begun. So a
+start and its stop can sit either side of a `sessionEnded`/`sessionStarted`
+pair, with any amount of history between them, and pairing them by position
+rather than by `captureRunID` would go wrong the first time an entry was
+dropped.
+
+**A resumed run writes no second start.** It is the same run continuing, and a
+second start entry would tell a reader a new one began. What a reader sees
+instead is the session entries between the start and the stop, which is the
+honest picture: nothing was captured while nothing was running.
+
+**The stop does not say why it stopped.** A run ends for several different
+reasons — the owner stopped it, protection was disarmed, the setting was
+switched off — and publishing a token for each would mean publishing a closed
+set this document then has to keep closed, ahead of an application that does
+not yet write one. The entry records that the run stopped; the reason
+ordinarily sits beside it, as a `disarmed` entry, a `settingChanged` on
+`evidence.intervalCapture`, or a `sessionEnded`. **If a stop reason is ever
+recorded it will be a new `detail` member and a new version of this document**,
+never a repurposed `cause`.
+
+### What a capture run deliberately does not record
+
+**Skipped captures are not in this log.** An interval that comes due and takes
+no photograph — the lid is closed, the battery is low — records a skip in a
+plain file beside the evidence, `camera-skips.json`, and not here. **That file
+is not tamper-evident**: nothing hashes it, nothing links it to this chain, and
+it must never be read as though it were part of one. It is also camera-only, so
+an interval that skipped while only screenshots were enabled leaves no durable
+record anywhere at all.
+
+This is stated rather than left to be discovered, because the arithmetic
+invites the wrong conclusion. A six-hour run with the lid shut at the
+one-minute cadence is 360 skips, and a reader who went looking for them in the
+chain and found none could otherwise reasonably conclude that none happened.
+
+**Per-capture digests are in the chain, and they are not in these entries.**
+Each capture a run produces writes its own `evidenceCaptured` entry, which is
+where the fingerprint and the item's identity live. The run entries say only
+that a run happened and at what rate.
+
+### Run entries are best effort, and absence is not a finding
+
+**The absence of a capture-run entry is no evidence that no capture
+occurred.**
+
+No chain write in this format is guaranteed: Signata appends without retrying,
+and if an append fails the entry is gone and nothing later recovers it. So a
+run whose start entry was dropped looks, in the file, exactly like a run that
+never began — while the `evidenceCaptured` entries of its captures may have
+landed perfectly well, leaving captures that appear to belong to no run.
+**That is not a defect and must not be reported as one.**
+
+The same holds in the other direction. A start with no stop after it means
+either that the run was still going when the log ends or that the stop was
+dropped, and the file alone does not say which. A verifier may report an
+unmatched start; it must not treat one as a chain defect, and it must not
+treat one as evidence that capture is still running.
+
+None of this is a chain-integrity problem. Nothing is corrupted, no `seq` is
+skipped, and a log missing any number of these entries verifies intact,
+correctly, because the entries never existed in the file.
+
 ## Sessions
 
 `sessionStarted` and `sessionEnded` pair through `detail.sessionID`. A start
@@ -1172,19 +1526,43 @@ verification wrong.
 Version 2.1 adds a second, narrower layer on top of the hash chain: signing
 the newest entry itself, rather than only linking forward from it.
 
-> **No Signata release writes these two entries, and none is expected to
-> imminently.** The specification leads the application here — deliberately,
-> and further than usual. The signing and publishing mechanism is built and
-> reviewed in Signata, and it is not connected: nothing in the shipping app
-> creates a Secure Enclave key, signs a head, or publishes one. **If you are
-> looking for `chainHeadSigned` or `signingKeyIntroduced` in your own log, you
-> will not find them, and their absence says nothing is wrong.** Everything
-> below specifies what those entries are when they appear, so that a verifier
-> written today is correct on the day they do. Until then, the honest reading
-> of any Signata log is the one in
+> **Signata signs, on one occasion only, and does not publish.** These two
+> entries are written by a release — but far more narrowly than "Signata signs
+> its log" would suggest, and the narrowness is the point.
+>
+> **What writes them.** Signata signs the chain head when the user disarms it
+> by hand, and on no other occasion. Arming does not sign. Quitting does not
+> sign. Neither does the entitlement backstop, the sleep gate, or any timer.
+> A hand disarm produces one `chainHeadSigned` entry, and the first hand
+> disarm on a given Mac is preceded — once, ever — by the single
+> `signingKeyIntroduced` entry that Mac will have.
+>
+> **Signing requires the person to be present.** The key lives in the Secure
+> Enclave behind a presence check, so a signature is produced only if someone
+> authenticates at the moment of the disarm. If that check is declined, times
+> out, or the Enclave is unavailable, the disarm still happens and **no
+> signature entry is written**. This is deliberate: the entry means *a person
+> was present and signed*, and it would be worth less than nothing if it could
+> be produced without one.
+>
+> **So absence is still not a finding.** If you are looking for these entries
+> in your own log and do not see them, the ordinary explanation is that
+> nothing has hand-disarmed this Mac — not that anything is wrong. A log with
+> no `chainHeadSigned` entry is a normal log. Their absence is not evidence of
+> tampering, and a verifier must not report it as such.
+>
+> **Off-machine publishing is not built.** Nothing in the shipping app sends a
+> head anywhere. Publishing is the half of this mechanism that would let a
+> reader check a head against a copy Signata could not have altered after the
+> fact, and until it exists, every signature here is one the same machine
+> could have produced at any time — see *What this does and does not close*
+> below, which is unchanged and still governs.
+>
+> **The honest reading of the rest of the log is unchanged**, and is the one
+> in
 > [What the chain does and does not prove](#what-the-chain-does-and-does-not-prove):
-> the newest entry is unprotected, and a wholesale rebuild is not detectable
-> from inside the file.
+> everything after the most recently signed head is unprotected, and a
+> wholesale rebuild is not detectable from inside the file.
 
 ### `signingKeyIntroduced`
 
@@ -1368,12 +1746,21 @@ adversary, and it should never be described as one.
 ## Using the reference verifier
 
 ```bash
-./verify-signata-log.py ~/Library/Containers/com.stacknscope.Signata/Data/Library/Application\ Support/Signata/security-events.jsonl
+python3 verify-signata-log.py ~/Library/Containers/com.stacknscope.Signata/Data/Library/Application\ Support/Signata/security-events.jsonl
 ```
+
+**Name the interpreter rather than relying on the script's shebang.** On macOS
+`/usr/bin/env python3` can resolve to a developer-tools shim that exits `1`
+with no output when no interpreter is selected, which is indistinguishable from
+a verdict of "broken" to anything reading the exit status. The reference
+verifier prints something on every exit it produces, so a silent non-zero exit
+is never its verdict.
 
 Exit codes: `0` intact or pre-chain only, `1` broken, entries missing, or a
 `chainHeadSigned` entry names a key never introduced earlier in the log, `2`
-log unreadable. An unterminated session is exit `0` with an extra line.
+log unreadable, `3` the tool refused to run because it could not identify the
+interpreter running it — a refusal, never a verdict about a log. An
+unterminated session is exit `0` with an extra line.
 Nothing in [Failed writes](#failed-writes) changes any of these, in either
 direction: a `logWriteFailed` entry neither raises an exit code nor lowers
 one, and the reference verifier prints nothing for it.
@@ -1382,10 +1769,15 @@ Sample logs that exercise the intact, tampered, missing-entry,
 unterminated-session, multiple-unterminated-session, unintroduced-key and
 unrecognised-kind paths are in [`samples/`](../samples), and the
 [README](../README.md) walks through running them.
-`samples/remote-commands.jsonl` is the last of those: it contains
-`remoteCommand` entries, which this verifier has never heard of, and it
-verifies intact — which is the rule at the end of
-[Event kinds](#event-kinds) demonstrated rather than asserted.
+
+Four of them exercise the unrecognised-kind path rather than one, because
+every kind added since version 2.4 is unrecognised by this verifier and each
+addition is demonstrated rather than asserted:
+`samples/remote-commands.jsonl` (version 2.5), and version 2.6's
+`samples/bluetooth-and-power.jsonl`,
+`samples/evidence-entries.jsonl` and `samples/interval-capture.jsonl`. All
+four verify intact, which is the rule at the end of
+[Event kinds](#event-kinds) shown working.
 
 Checking a signed head's cryptography is a separate tool,
 [`verify-signata-head.sh`](../verify-signata-head.sh); see
@@ -1396,6 +1788,68 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.6 (2026-08-22).** Three additions in one revision, eight new
+kinds between them, and two new `settingChanged` identifiers.
+
+- **`bluetoothPaired`, `bluetoothUnpaired`, `powerAdapterAttached` and
+  `powerAdapterDetached`** — a Bluetooth device gaining or losing a pairing
+  with this Mac, and the Mac starting or stopping drawing power from its
+  adapter. None of them carries a `detail` object. **A pairing is not a
+  connection**: headphones returning to range produce nothing, pairing state
+  is read by polling rather than by notification, and the absence of these
+  entries is evidence only that no bond was created or removed while Signata
+  was running. Defined at the end of [Event kinds](#event-kinds).
+- **`evidenceCaptured` and `evidenceDeleted`**, with the `detail` members
+  `evidenceID`, `evidenceKind`, `evidenceDigest` and `eventID`, and two new
+  `cause` tokens, `retention` and `cap`. Evidence files are fingerprinted as
+  they are written and the fingerprint goes into the chain; deletions are
+  recorded with what deleted them. All of it is in
+  [Evidence in the chain](#evidence-in-the-chain), along with the rule that a
+  digest this log claims for itself may not be treated as a verification, may
+  not soften any finding, and may not change an exit code. **That rule is the
+  load-bearing part of this addition**, and it is version 2.5's rule pointed at
+  a third claim: the log is appendable by anyone who can write it, so a
+  fingerprint the log offers for a file that is not in the log is a claim, not
+  a check.
+- **`intervalCaptureStarted` and `intervalCaptureStopped`**, with the `detail`
+  members `captureRunID` and `cadenceSeconds`, and the identifiers
+  `evidence.intervalCapture` (`on`/`off`) and
+  `evidence.intervalCaptureCadence` (seconds, as a string), taking the closed
+  setting set from twenty-two to twenty-four. A capture run is bracketed
+  rather than each capture recorded, for the reason
+  [Interval capture](#interval-capture) gives; the cadence is in the start
+  entry so that a reader can tell a fifteen-minute run from a one-minute one
+  without reconstructing settings history. That section also states what is
+  deliberately **not** here: skipped captures, which go to a plain
+  `camera-skips.json` beside the evidence that **is not tamper-evident and
+  must never be read as though it were**.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed, and no previously specified entry's bytes changed. A verifier written
+against version 2.5, 2.4, 2.3, 2.2, 2.1, 2 or 1 reads a version 2.6 log and
+reports the same verdict about its integrity; it simply does not name the new
+kinds. `verify-signata-log.py` needs no change to verify a log containing
+these entries, and gets none for it: it reads exactly two `detail` members —
+`detail.sessionID`, to pair sessions, and `detail.keyID`, for the head-key
+provenance check version 2.1 added — and keys both off `kind`, so every
+`detail` member added here is invisible to it and every kind added here is an
+unrecognised kind it correctly verifies and ignores. None of this addition
+carries cryptographic material or a cross-entry invariant for a verifier to
+check.
+
+**Three samples are the proof rather than the assertion.** One per addition —
+`samples/bluetooth-and-power.jsonl`, `samples/evidence-entries.jsonl` and
+`samples/interval-capture.jsonl` — each carrying the new entries of one of
+them. Run through the unmodified verifier each reports `Chain intact` and
+exits `0`, and `./test-samples.sh` pins all three. If any of those checks ever
+needs a code change to pass, the additive-over-2.5 claim above is false.
+
+This lands **before** the Signata build that writes these entries ships, which
+is the order the project's D6 rule requires. Nothing shipping today writes any
+of them; a log that does not contain them is not missing anything, and — per
+the two best-effort rules above — a log that does contain some of them may
+still be missing others without anything being wrong.
 
 **Version 2.5 (2026-08-14).** Added `remoteCommand`, the `detail.command` and
 `detail.refusalReason` fields it carries with the nine refusal tokens, and
