@@ -174,8 +174,11 @@ number of percentage points produces no entry. Only a change of the
 *providing source* does.
 
 Pairing state is read by polling, not by notification: macOS publishes no
-pairing notification, only connect and disconnect. So a pairing created
-and removed entirely between two readings leaves no entry, and pairings
+pairing notification, only connect and disconnect. A change is recorded only when two
+consecutive readings agree on it, so a pairing that both begins and reverses
+before its confirming reading is recorded in **neither direction** — the
+absence of a pair/unpair couple is not evidence the pairing never happened —
+and a real change lands one reading late. Pairings
 that change while Signata is not running are invisible — the paired set is
 re-baselined at launch rather than compared against the last run. Absence
 is not evidence.
@@ -259,6 +262,14 @@ the members that have a value. `{"cause":"user"}` is what an `armed` entry
 carries; it does not carry `"setting":null`. Do not distinguish absent from
 null, because null never appears.
 
+**New tokens still count.** These vocabularies (`cause`, `evidenceKind`, and
+their siblings) may grow in later revisions of this format. A build or a tool
+that meets a token it cannot read must still count the entry itself: an
+`evidenceDeleted` whose `cause` it cannot name is still a deletion of that
+item id. Discarding the whole entry with the unreadable token silently narrows
+what anything downstream — an export manifest, a summary — claims about the
+log.
+
 The values above are the ones Signata writes today, and they are deliberately
 plain strings rather than a closed set. This payload gets read by independent
 tools years after it is written, and a token a future reader has not seen
@@ -296,7 +307,11 @@ modes: `"to":"900"` is a fifteen-minute interval and stays legible as one,
 where a mode token would leave a reader needing this document in hand. Its
 companion switch, `evidence.intervalCapture`, is an ordinary `on`/`off`
 setting and sits with the other evidence-capture switches above;
-[Interval capture](#interval-capture) describes what the two turn on. The
+[Interval capture](#interval-capture) describes what the two turn on. A cadence
+change writes both a `settingChanged` on this identifier and the run entries it
+causes; their relative order in the log is **not significant** — the published
+sample shows one order, the shipping implementation writes the other, and a
+verifier must treat the two identically. The
 three `rules.*` identifiers and `remote.pairing` move to `reconfigured` and
 carry no before-value, for the reasons given below.
 

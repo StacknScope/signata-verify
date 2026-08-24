@@ -378,7 +378,12 @@ checker says so rather than passing over it in silence. There is one thing it
 *can* check: the reference exporter consults a recorded deletion **before** it
 asks whether a read failed, so a row claiming `unreadableAtExport` for an item
 the log records deleting cannot have come from that exporter. That is a finding
-against the manifest, not about the file. The consequence of the rest being
+against the manifest, not about the file. The same consult-by-id rule governs
+tokens an exporter cannot read: a recorded deletion whose `cause` token
+postdates the exporter still excludes the item from `absentUnexplained`,
+because the deletion is keyed by the item id, not by the exporter's ability to
+name its cause. An exporter meeting an unreadable token writes fewer named
+rows, never wrong ones. The consequence of the rest being
 uncheckable is stated under
 [what a verified bundle does not prove](#what-a-verified-bundle-proves-and-what-it-does-not).
 
