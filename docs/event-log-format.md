@@ -1,11 +1,11 @@
 # Signata Event Log Format
 
-**Version 2.6. Status: stable as of 2026-08-22.**
+**Version 2.7. Status: stable as of 2026-12-17.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
 about `seq`, `prev`, or how a line is hashed. A verifier written against
-version 1 verifies a version 2.6 log correctly and reports the same verdict
+version 1 verifies a version 2.7 log correctly and reports the same verdict
 about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
@@ -228,7 +228,7 @@ optional and every member is a string.
 | `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-four setting identifiers below, or one of the five protected actions |
 | `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
 | `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
-| `cause` | What caused a state change; on `evidenceDeleted`, what deleted the file | `user`, `schedule`, `sleep`, `entitlement`, `remote`, `retention`, `cap` |
+| `cause` | What caused a state change; on `evidenceDeleted`, what deleted the file | `user`, `schedule`, `sleep`, `entitlement`, `remote`, `launch`, `retention`, `cap` |
 | `sessionID` | Ties a session start to its end; on `logWriteFailed`, names the earlier run the entry is about and ties nothing | opaque string, unique per run |
 | `outcome` | Result of an attempted action | `clean`, `unclean`, `incomplete`, `unknown`, `unreadable`, `unwritable`; on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable`; or — on `remoteCommand` only — `accepted`, `refused` |
 | `failureCount` | On `logWriteFailed`, how many writes reported failure in the run it names | a decimal string |
@@ -412,6 +412,23 @@ what says the channel stopped.
 `entitlementChanged` carries `to` as one of `trial`, `licensed` or `expired`,
 and `cause` as `entitlement` — attributed to the licence rather than to a
 person, because nobody chose it and a reader must not infer that anyone did.
+
+### `cause: launch` on `armed`
+
+Added in version 2.7. Signata was set to arm itself whenever it starts, and it
+started. Only an organization can set this, through a device-management profile;
+there is no switch for it in the app.
+
+`launch` appears on `armed` and never on `disarmed`. Two limits on reading it:
+
+- **It names a configuration, not a person.** Nobody at the Mac did anything,
+  and the entry does not say which organization set it. A profile's settings are
+  not recorded in this log.
+- **It may come just before its own run's `sessionStarted`.** Both are written
+  during startup and their order is not guaranteed. An `armed` entry between one
+  run's `sessionEnded` and the next run's `sessionStarted` is therefore ordinary
+  and not a sign of reordering. The same is true of `cause: schedule` when
+  Signata starts inside scheduled hours, in this version and earlier ones.
 
 ### `coversSeq` and `publicKey`
 
@@ -1803,6 +1820,20 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.7 (2026-12-17).** One new `cause` token, `launch`, on `armed`
+entries. See [`cause: launch` on `armed`](#cause-launch-on-armed), which also
+writes down an ordering that version 2.4's scheduled arming already produced and
+this document never mentioned. No new `kind`, `detail` member or `setting`
+identifier.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed, and no previously specified entry's bytes changed. The reference
+verifier is unmodified: it has never read `detail.cause`.
+`samples/launch-armed.jsonl` is the proof, and `./test-samples.sh` pins it.
+
+This lands **before** the Signata build that writes it ships. Nothing shipping
+today writes `launch`.
 
 **Version 2.6 (2026-08-22).** Three additions in one revision, eight new
 kinds between them, and two new `settingChanged` identifiers.

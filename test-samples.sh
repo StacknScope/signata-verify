@@ -68,6 +68,10 @@ check bluetooth-and-power.jsonl 0 "Chain intact: 7 entries verified (1-7)"
 check evidence-entries.jsonl   0 "Chain intact: 7 entries verified (1-7)"
 check interval-capture.jsonl   0 "Chain intact: 9 entries verified (1-9)"
 
+# Format 2.7's `launch` cause, and an `armed` entry ahead of its own run's
+# `sessionStarted`. The verifier reads neither `cause` nor that order.
+check launch-armed.jsonl       0 "Chain intact: 5 entries verified (1-5)"
+
 # The hash chain here is fully intact -- every prev matches. What's wrong is
 # structural, not cryptographic: the chainHeadSigned entry names a keyID no
 # signingKeyIntroduced entry ever introduced. Checkable with no OpenSSL and

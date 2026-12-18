@@ -19,10 +19,21 @@ opening a file — a different reason for the same code, not an inconsistency);
 `3` when it refuses to run, which is never a verdict about a log. Session
 state has never affected any of them and does not now.
 
-`verify-signata-bundle.py`, added in the top entry, uses the same four
+`verify-signata-bundle.py`, added on 2026-08-22, uses the same four
 codes for the same four things — a finding is `1`, an unreadable bundle is `2`,
 and a refusal to run is `3` — so a caller that already reads one of these
 tools reads all of them the same way.
+
+## 2026-12-17 — format 2.7: arming at launch
+
+**No tool changed.** [`docs/event-log-format.md`](docs/event-log-format.md)
+moves to 2.7 and gains one `cause` token, `launch`, for a Mac its organization
+has set to arm whenever Signata starts. `samples/launch-armed.jsonl` carries it
+and the unmodified verifier reports the chain intact.
+
+The sample also shows an `armed` entry written just before its own run's
+`sessionStarted`. That order was always possible with scheduled arming and is
+now documented.
 
 ## 2026-08-22 — export bundles: a new format document and a new tool
 

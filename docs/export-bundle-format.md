@@ -8,8 +8,8 @@ there. This document specifies it completely enough to write an independent
 checker, and [`verify-signata-bundle.py`](../verify-signata-bundle.py) beside
 it is one.
 
-It builds on [the event log format](event-log-format.md), version 2.6, and
-does not change it. A bundle embeds a 2.6 log verbatim; nothing here alters
+It builds on [the event log format](event-log-format.md), version 2.7, and
+does not change it. A bundle embeds a 2.6 or 2.7 log verbatim; nothing here alters
 what a log *is*, and no `kind` was added for the export. A verifier written
 against the log format alone verifies a bundle's log correctly, on its own,
 today — with the one exception this document is careful about, which is a
