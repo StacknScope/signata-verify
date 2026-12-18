@@ -1,11 +1,11 @@
 # Signata Event Log Format
 
-**Version 2.7. Status: stable as of 2026-12-17.**
+**Version 2.8. Status: draft. No released build of Signata writes what 2.8 adds.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
 about `seq`, `prev`, or how a line is hashed. A verifier written against
-version 1 verifies a version 2.7 log correctly and reports the same verdict
+version 1 verifies a version 2.8 log correctly and reports the same verdict
 about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
@@ -225,10 +225,10 @@ optional and every member is a string.
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-four setting identifiers below, or one of the five protected actions |
+| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-six setting identifiers below, or one of the five protected actions |
 | `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
 | `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
-| `cause` | What caused a state change; on `evidenceDeleted`, what deleted the file | `user`, `schedule`, `sleep`, `entitlement`, `remote`, `launch`, `retention`, `cap` |
+| `cause` | What caused a state change; on `evidenceDeleted`, what deleted the file | `user`, `schedule`, `sleep`, `entitlement`, `remote`, `launch`, `organization`, `retention`, `cap` |
 | `sessionID` | Ties a session start to its end; on `logWriteFailed`, names the earlier run the entry is about and ties nothing | opaque string, unique per run |
 | `outcome` | Result of an attempted action | `clean`, `unclean`, `incomplete`, `unknown`, `unreadable`, `unwritable`; on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable`; or — on `remoteCommand` only — `accepted`, `refused` |
 | `failureCount` | On `logWriteFailed`, how many writes reported failure in the run it names | a decimal string |
@@ -290,13 +290,14 @@ example — an implementer has nowhere else to enumerate it from. A
 | Evidence mode | `evidence.screenshotMode` |
 | Evidence cadence | `evidence.intervalCaptureCadence` |
 | Delivery channels | `delivery.telegram`, `delivery.webhook` |
-| App behaviour | `setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake` |
+| App behaviour | `setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake`, `setting.armAtLaunch` |
+| Organization | `organization.reporting` |
 | Authentication | `setting.requiresAuthorizationToStop` |
 | Rules | `rules.allowlist`, `rules.schedule`, `rules.alertRouting` |
 | Remote commands | `setting.remoteCommands`, `setting.remoteDisarm`, `remote.pairing` |
 
-Trigger, evidence-capture, delivery-channel, app-behaviour, authentication and
-remote-command settings move between `on` and `off`. The two evidence limits
+Trigger, evidence-capture, delivery-channel, app-behaviour, organization,
+authentication and remote-command settings move between `on` and `off`. The two evidence limits
 are numbers written as strings. `evidence.screenshotMode` moves between the
 named modes `primaryOnly` and `allDisplaysStitched` — a token rather than the
 number the application stores internally, because a reader meeting `"to":"1"`
@@ -346,7 +347,7 @@ for cosmetic preferences:
 
 **`setting` means different things on different kinds, and `kind` is what
 disambiguates.** A `settingChanged` entry's `setting` is one of the
-twenty-four identifiers above. An `authorizationChallenged` entry's `setting`
+twenty-six identifiers above. An `authorizationChallenged` entry's `setting`
 is one of the five protected actions below. A `remoteCommand` entry carries no
 `setting` at all. The vocabularies do not overlap, but a verifier should key
 off `kind` rather than off the token's shape.
@@ -429,6 +430,28 @@ there is no switch for it in the app.
   run's `sessionEnded` and the next run's `sessionStarted` is therefore ordinary
   and not a sign of reordering. The same is true of `cause: schedule` when
   Signata starts inside scheduled hours, in this version and earlier ones.
+
+### `cause: organization`
+
+Added in version 2.8. Someone signed in to the organization's dashboard acted on
+this Mac. It appears on two kinds:
+
+- **`armed`.** They asked this Mac to arm. `organization` never appears on
+  `disarmed`: the dashboard has no way to disarm a Mac.
+- **`settingChanged`.** The organization's policy, or the end of it, changed the
+  value in force. `from` and `to` are the values Signata acted on, which can
+  differ from what the person at the Mac had chosen. The dashboard can only make
+  a setting stricter, so an entry that loosens one records a policy being
+  relaxed or withdrawn, and the value going back to what it was without it.
+
+The entry does not name the person or the organization. The dashboard keeps its
+own record of who did what.
+
+**`organization.reporting`** is `on` from the moment this Mac first reports to a
+dashboard and `off` when it stops, because the profile was removed or the
+organization removed the Mac. **`setting.armAtLaunch`** is recorded only when a
+dashboard changes it. A value set by a device-management profile is still not
+recorded, as stated above.
 
 ### `coversSeq` and `publicKey`
 
@@ -1820,6 +1843,17 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.8 (draft).** One new `cause` token, `organization`, on `armed` and
+`settingChanged`, and two new `settingChanged` identifiers,
+`setting.armAtLaunch` and `organization.reporting`, taking the closed set from
+twenty-four to twenty-six. `cause` had not appeared on `settingChanged` before.
+See [`cause: organization`](#cause-organization). No new `kind` or `detail`
+member.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed, and the reference verifier is unmodified.
+`samples/organization.jsonl` is the proof, and `./test-samples.sh` pins it.
 
 **Version 2.7 (2026-12-17).** One new `cause` token, `launch`, on `armed`
 entries. See [`cause: launch` on `armed`](#cause-launch-on-armed), which also

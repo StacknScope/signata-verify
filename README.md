@@ -492,6 +492,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/one-earlier.jsonl`](samples/one-earlier.jsonl) | A closed final session with exactly one abandoned run behind it — the singular count, on its own. |
 | [`samples/remote-commands.jsonl`](samples/remote-commands.jsonl) | An intact log carrying format 2.5 `remoteCommand` entries — a kind this verifier has never heard of, and verifies anyway. |
 | [`samples/launch-armed.jsonl`](samples/launch-armed.jsonl) | An intact log of a Mac that arms whenever Signata starts — format 2.7's `launch` cause. |
+| [`samples/organization.jsonl`](samples/organization.jsonl) | An intact log of a Mac armed and configured from its organization's dashboard — format 2.8's `organization` cause. |
 | [`samples/head-key-not-introduced.jsonl`](samples/head-key-not-introduced.jsonl) | An intact chain whose `chainHeadSigned` entry names a key nothing ever introduced. |
 | [`verify-signata-head.sh`](verify-signata-head.sh) | The chain-head signature verifier. Needs OpenSSL 3. |
 | [`samples/head-valid.txt`](samples/head-valid.txt) | A chain head, signed by a key the same excerpt introduces. |
