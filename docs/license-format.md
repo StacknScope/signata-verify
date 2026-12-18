@@ -182,11 +182,21 @@ VALID: signed by Signata
   updates until: 2027-08-08T12:00:00.000Z
 ```
 
-**The script reads personal licenses only, for now.** Given a company license it
-checks the signature, then reports `INVALID: correctly signed, but for
-"signata-enterprise" rather than "signata-lifetime"`. For a company license,
-that line means the signature is good and the script went no further. Check the
-remaining fields [by hand](#by-hand).
+A company license prints its own fields:
+
+```
+VALID: signed by Signata
+  product:       signata-enterprise
+  organization:  Example Corp
+  contact:       it@example.com
+  seats:         250
+  issued:        2027-01-01T12:00:00.000Z
+  updates until: 2027-12-31T23:59:59.000Z
+  term ends:     2027-12-31T23:59:59.000Z
+```
+
+If the term is over, the script says so and still answers `VALID`, because the
+license is as genuine as it ever was.
 
 It also reads a token on stdin (`-`), accepts one pasted as an argument, and
 takes `--key` to check against a key you name instead of the published pair.
@@ -283,12 +293,13 @@ it came from us.
 
 ## Sample licenses
 
-Four are in [`samples/`](../samples/), along with the keypair that signed them.
+Five are in [`samples/`](../samples/), along with the keypair that signed them.
 
 | File | What it is |
 |---|---|
 | `license-valid.txt` | Verifies against the sample key. |
-| `license-tampered.txt` | The same license with `email` rewritten, signature untouched. |
+| `license-company.txt` | A company license. Verifies against the sample key. |
+| `license-tampered.txt` | `license-valid.txt` with `email` rewritten, signature untouched. |
 | `license-wrong-product.txt` | Perfectly signed, for `signata-trial`. Refused, not honoured. |
 | `license-wrong-key.txt` | Correctly signed, by a key nobody should trust. |
 | `sample-key.pub.pem` / `.txt` | The sample public key, PEM and raw base64url. |

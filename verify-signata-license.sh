@@ -36,7 +36,8 @@ readonly RESERVE_KEY="RsDjzuyMiaKumkHQ8vsJqOipS1UezfOJ4eX1JCBljz0"
 
 readonly EXPECTED_TYP="SIGNATA-LICENSE"
 readonly EXPECTED_ALG="EdDSA"
-readonly EXPECTED_PRODUCT="signata-lifetime"
+readonly PERSONAL_PRODUCT="signata-lifetime"
+readonly COMPANY_PRODUCT="signata-enterprise"
 
 die() { printf '%s\n' "$1" >&2; exit "${2:-2}"; }
 
@@ -110,7 +111,10 @@ json_string_field() {
     # Reads one top-level string value. Deliberately not a JSON parser: the
     # payload has already been proven to be bytes we signed by the time this
     # runs, so this only has to read our own output, not defend against input.
-    sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" <<<"$1"
+    #
+    # A quote inside a value is always escaped, so a company name that spells
+    # out another field cannot be mistaken for that field.
+    sed -nE "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\1/p" <<<"$1"
 }
 
 json_number_field() {
@@ -231,22 +235,51 @@ if [ "$alg" != "$EXPECTED_ALG" ] || [ "$typ" != "$EXPECTED_TYP" ] || [ "$version
     exit 1
 fi
 
+# The whole value, whatever it is, so that 2.5 is refused rather than read as 2.
+json_raw_field() {
+    sed -nE "s/.*\"$2\"[[:space:]]*:[[:space:]]*([^,}[:space:]]+).*/\1/p" <<<"$1"
+}
+
+require_date() {
+    local pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})$'
+    [[ "$2" =~ $pattern ]] && return
+    printf 'INVALID: signed, but "%s" is not an ISO 8601 date.\n' "$1"
+    exit 1
+}
+
 product="$(json_string_field "$payload_json" product)"
 email="$(json_string_field "$payload_json" email)"
 issued_at="$(json_string_field "$payload_json" issuedAt)"
 updates_until="$(json_string_field "$payload_json" updatesUntil)"
 
-# A product this build does not sell is refused rather than read as a grant.
-# The app does the same thing, and it is the difference between an unknown
-# token being ignored and an unknown token being honoured.
-if [ "$product" != "$EXPECTED_PRODUCT" ]; then
-    printf 'INVALID: correctly signed, but for "%s" rather than "%s".\n' \
-        "${product:-<missing>}" "$EXPECTED_PRODUCT"
-    printf '\nA genuine signature over the wrong product is not a license for this one.\n'
+# A product we do not sell is refused rather than read as a grant. The app does
+# the same thing, and it is the difference between an unknown token being
+# ignored and an unknown token being honoured.
+if [ "$product" != "$PERSONAL_PRODUCT" ] && [ "$product" != "$COMPANY_PRODUCT" ]; then
+    printf 'INVALID: correctly signed, but for "%s", which is not a Signata license.\n' \
+        "${product:-<missing>}"
     exit 1
 fi
 
 [ -n "$email" ] || { printf 'INVALID: signed, but carries no licensee.\n'; exit 1; }
+require_date issuedAt "$issued_at"
+require_date updatesUntil "$updates_until"
+
+if [ "$product" = "$COMPANY_PRODUCT" ]; then
+    organization="$(json_string_field "$payload_json" organization)"
+    seats="$(json_raw_field "$payload_json" seats)"
+    term_ends_at="$(json_string_field "$payload_json" termEndsAt)"
+
+    if [ -z "$(sed -E 's/\\[nrt]|[[:space:]]//g' <<<"$organization")" ]; then
+        printf 'INVALID: a company license, but it names no organization.\n'
+        exit 1
+    fi
+    if ! [[ "$seats" =~ ^[1-9][0-9]*$ ]]; then
+        printf 'INVALID: a company license, but its seat count is not a whole number above zero.\n'
+        exit 1
+    fi
+    require_date termEndsAt "$term_ends_at"
+fi
 
 # Deliberately not "signed by Signata" when the key came from the command line.
 # The script has no way to know whose key that was, and claiming otherwise
@@ -259,8 +292,29 @@ else
     printf '\n'
 fi
 printf '  product:       %s\n' "$product"
-printf '  licensee:      %s\n' "$email"
+if [ "$product" = "$COMPANY_PRODUCT" ]; then
+    printf '  organization:  %s\n' "$(sed -E 's/\\(["\\])/\1/g' <<<"$organization")"
+    printf '  contact:       %s\n' "$email"
+    printf '  seats:         %s\n' "$seats"
+else
+    printf '  licensee:      %s\n' "$email"
+fi
 printf '  issued:        %s\n' "$issued_at"
 printf '  updates until: %s\n' "$updates_until"
-printf '\nA license does not expire. "updates until" is the date after which new\n'
-printf 'versions stop being included; the copy you have keeps working.\n'
+
+if [ "$product" = "$PERSONAL_PRODUCT" ]; then
+    printf '\nA license like this one does not expire. "updates until" is the date after\n'
+    printf 'which new versions stop being included; the copy you have keeps working.\n'
+    exit 0
+fi
+
+printf '  term ends:     %s\n\n' "$term_ends_at"
+
+# An ended term is reported, not refused: the signature and the fields are as
+# genuine as they ever were. Two UTC timestamps in this form sort as text; one
+# written with an offset does not, so for that the date is left to the reader.
+if [[ "$term_ends_at" == *Z && "$term_ends_at" < "$(date -u +%Y-%m-%dT%H:%M:%S)" ]]; then
+    printf 'This term has ended. '
+fi
+printf 'Signata keeps monitoring for 30 days after the term ends,\n'
+printf 'then stops until the license is renewed. The log stays readable.\n'

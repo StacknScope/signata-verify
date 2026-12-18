@@ -464,7 +464,9 @@ VALID: signed by Signata
   updates until: 2027-08-08T12:00:00.000Z
 ```
 
-Both public keys Signata will accept are published in [`docs/license-format.md`](docs/license-format.md), along with the exact envelope, the verification algorithm, and four sample licenses — one that verifies, one altered after signing, one signed for a different product, one signed by a key nobody should trust. The private key that signed the samples is published too, so you can mint your own and satisfy yourself the failures fail for the reason claimed.
+A license bought by a company also shows the organization, the seat count and the date its term ends.
+
+Both public keys Signata will accept are published in [`docs/license-format.md`](docs/license-format.md), along with the exact envelope, the verification algorithm, and five sample licenses — a personal one and a company one that verify, one altered after signing, one signed for a different product, one signed by a key nobody should trust. The private key that signed the samples is published too, so you can mint your own and satisfy yourself the failures fail for the reason claimed.
 
 **This one needs OpenSSL 3** (`brew install openssl@3`). macOS ships LibreSSL, which has no Ed25519 at all. That is the one place this repository breaks its own no-dependencies rule, and [the specification explains why](docs/license-format.md#with-the-script-here) rather than hiding it.
 
@@ -505,7 +507,7 @@ Worth stating plainly, since it cuts against our own interests: there is no devi
 | [`samples/bundle-unchained/`](samples/bundle-unchained/) | The same bundle plus a pre-2.6 photo: a file with no digest anywhere and no chain entry. The ordinary shape of a Mac that has run a 1.4-era build. |
 | [`verify-signata-license.sh`](verify-signata-license.sh) | The license verifier. Needs OpenSSL 3. |
 | [`docs/license-format.md`](docs/license-format.md) | The license format specification. Canonical. |
-| [`samples/license-*.txt`](samples/) | Four licenses: valid, tampered, wrong product, wrong key. |
+| [`samples/license-*.txt`](samples/) | Five licenses: personal, company, tampered, wrong product, wrong key. |
 | [`samples/sample-key.*`](samples/) | The throwaway keypair those were signed with, both halves. |
 | [`samples/bundle-key.*`](samples/) | The throwaway P-256 keypair the sample bundles' chain head was signed with, both halves. |
 

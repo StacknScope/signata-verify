@@ -24,6 +24,22 @@ codes for the same four things — a finding is `1`, an unreadable bundle is `2`
 and a refusal to run is `3` — so a caller that already reads one of these
 tools reads all of them the same way.
 
+## 2026-12-17 — company licenses
+
+`verify-signata-license.sh` accepts `signata-enterprise`, which the license
+format now specifies, and prints its organization, contact, seats and term. It
+refuses one with any of those missing or malformed. An ended term is reported
+and is still `VALID`, exit `0`.
+
+Two things changed for other licenses. The message for an unknown product now
+reads `INVALID: correctly signed, but for "…", which is not a Signata license.`
+And `issuedAt` and `updatesUntil` must be ISO 8601 dates, which the format always
+required and the script never checked. Exit codes are unchanged, and so is the
+output for a valid personal license apart from its closing sentence.
+
+`samples/license-company.txt` is new. The steps for checking a license by hand
+were also corrected: on macOS they rejected good licenses.
+
 ## 2026-12-17 — format 2.7: arming at launch
 
 **No tool changed.** [`docs/event-log-format.md`](docs/event-log-format.md)
