@@ -6,7 +6,8 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which has no Python 3.9.
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         # The README promises Python 3.6 or newer and no dependencies. Running
