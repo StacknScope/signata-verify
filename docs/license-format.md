@@ -56,6 +56,9 @@ string.
 
 ### Payload
 
+There are two kinds of license, told apart by `product`. A **personal** license
+is `signata-lifetime`:
+
 ```json
 {
   "product": "signata-lifetime",
@@ -67,23 +70,60 @@ string.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `product` | string | Always `signata-lifetime`. Any other value is refused. |
-| `email` | string | The licensee. Must be non-empty. Appears in exports. |
+| `product` | string | `signata-lifetime`, or `signata-enterprise` for a company license. Any other value is refused. |
+| `email` | string | The licensee, or a company's contact address. Must be non-empty. On a personal license, appears in exports. |
 | `issuedAt` | string | ISO 8601 UTC, when the license was signed. |
-| `updatesUntil` | string | ISO 8601 UTC, the end of the included-updates year. |
+| `updatesUntil` | string | ISO 8601 UTC, the end of included updates: a year on a personal license, the end of the term on a company one. |
 
-The four keys are serialized in exactly this order. The order is fixed at the
+A **company** license is `signata-enterprise`. One token covers every Mac the
+company runs, and it carries the same four fields plus three more:
+
+```json
+{
+  "product": "signata-enterprise",
+  "email": "it@example.com",
+  "issuedAt": "2027-01-01T12:00:00.000Z",
+  "updatesUntil": "2027-12-31T23:59:59.000Z",
+  "organization": "Example Corp",
+  "seats": 250,
+  "termEndsAt": "2027-12-31T23:59:59.000Z"
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `organization` | string | The company. Must not be blank. Appears in exports in place of the email. |
+| `seats` | number | How many Macs the license was issued for. A whole number above zero. Shown, not enforced. |
+| `termEndsAt` | string | ISO 8601 UTC, the end of the paid term. |
+
+All three are required. A `signata-enterprise` token missing any of them is
+refused, because without a term it would be a permanent license for a whole
+company, issued by accident. On a `signata-lifetime` token they are ignored.
+
+Signata 1.4.1 and earlier know only the personal license and refuse a company
+one.
+
+The keys are serialized in exactly the order shown. The order is fixed at the
 signing site rather than left to whatever the calling code's object happened to
 look like, because the signature covers these exact bytes.
 
 Timestamps are accepted both with and without fractional seconds. The service
 writes them with; a hand-signed token that omits them still verifies.
 
-**A license does not expire.** There is no expiry field and nothing checks the
-clock. `updatesUntil` records the date after which new versions stop being
-included; the copy you already have keeps working indefinitely, and so does the
-license that activated it. An app that could turn itself off on a date has a
-kill switch, and this one does not.
+**A personal license does not expire.** It has no expiry field and nothing
+checks the clock. `updatesUntil` records the date after which new versions stop
+being included; the copy you already have keeps working indefinitely, and so
+does the license that activated it.
+
+**A company license does.** It is sold for a term. Monitoring continues for 30
+days after `termEndsAt`, so a late renewal does not switch off a fleet, and then
+Signata disarms and stops recording until it has a license that is still good.
+The log already on the Mac stays there and can still be read, exported and
+verified. A personal license on the same Mac takes over if there is one.
+
+That date is in the signed token from the day it is issued, where the customer
+can read it. The Mac compares it with its own clock. No server is asked, and there
+is no mechanism for ending a term early.
 
 ### Signature
 
@@ -142,6 +182,12 @@ VALID: signed by Signata
   updates until: 2027-08-08T12:00:00.000Z
 ```
 
+**The script reads personal licenses only, for now.** Given a company license it
+checks the signature, then reports `INVALID: correctly signed, but for
+"signata-enterprise" rather than "signata-lifetime"`. For a company license,
+that line means the signature is good and the script went no further. Check the
+remaining fields [by hand](#by-hand).
+
 It also reads a token on stdin (`-`), accepts one pasted as an argument, and
 takes `--key` to check against a key you name instead of the published pair.
 
@@ -169,8 +215,12 @@ verify with any Ed25519 implementation:
 ```bash
 TOKEN="$(tr -d '[:space:]' < license.txt)"
 printf '%s.%s' "${TOKEN%%.*}" "$(cut -d. -f2 <<<"$TOKEN")" > signed-content
-cut -d. -f3 <<<"$TOKEN" | tr '\-_' '+/' | base64 -d > signature.bin
+printf '%s==' "$(cut -d. -f3 <<<"$TOKEN" | tr '\-_' '+/')" | base64 -d > signature.bin
 ```
+
+The `==` restores the padding a 64-byte signature always needs. Without it, the
+`base64` that macOS ships drops the last byte and a good license fails to
+verify.
 
 Then, with the public key as a PEM (the raw 32 bytes prefixed with Ed25519's
 fixed 12-byte SPKI header, `302a300506032b6570032100`):
@@ -178,6 +228,14 @@ fixed 12-byte SPKI header, `302a300506032b6570032100`):
 ```bash
 openssl pkeyutl -verify -pubin -inkey license-public.pem \
     -rawin -in signed-content -sigfile signature.bin
+```
+
+To read the fields, decode the payload:
+
+```bash
+python3 -c 'import base64, sys
+p = sys.argv[1].split(".")[1]
+print(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)).decode())' "$TOKEN"
 ```
 
 ### Verification algorithm
@@ -199,12 +257,22 @@ payload_json := json_decode(base64url_decode(payload))
 if header_json.alg != "EdDSA"           -> reject
 if header_json.typ != "SIGNATA-LICENSE" -> reject
 if header_json.v   != 1                 -> reject
-if payload_json.product != "signata-lifetime" -> reject
-if payload_json.email is missing or empty     -> reject
-if issuedAt or updatesUntil is not ISO 8601   -> reject
+if payload_json.product is neither "signata-lifetime"
+                        nor "signata-enterprise"  -> reject
+if payload_json.email is missing or empty         -> reject
+if issuedAt or updatesUntil is not ISO 8601       -> reject
+
+if payload_json.product == "signata-enterprise":
+    if organization is missing or blank           -> reject
+    if seats is not a whole number above zero     -> reject
+    if termEndsAt is not ISO 8601                 -> reject
 
 accept
 ```
+
+Accepting a token and honouring it today are separate steps. A company license
+whose term ended more than 30 days ago is still a genuine license; it no longer
+permits monitoring.
 
 **The signature check comes before the JSON is decoded**, and that ordering is
 part of the specification rather than an implementation detail. Decoding first
@@ -247,15 +315,20 @@ trust the app, checking its license does not help you; read
 [the main README](../README.md#what-this-does-not-prove) for where that line
 actually sits.
 
-**It does not prove a purchase.** A signed token says the license service
-signed it. Whether money changed hands is between the buyer and Stripe, and no
-part of that is recorded in the token.
+**It does not prove a purchase.** A signed token says we signed it. Whether
+money changed hands is between the buyer and us, and the token carries no
+payment details.
+
+**It does not count Macs.** `seats` is how many the license was issued for.
+Signata shows the number and does not enforce it, because one Mac working
+offline cannot count the others.
 
 **Anyone holding the token can activate.** There is no device binding, no
 activation count, and no online check — that is what "activates offline" means,
 and it is a deliberate choice rather than an oversight. A license is shareable
 in exactly the way a paper key is. The trade is that no customer's software can
-be switched off by a server, including by us.
+be switched off by a server, including by us. A company license ends on the date
+it was signed with, and no server can bring that date forward.
 
 **The trial is not covered by any of this.** The 14-day trial has no token. Its
 start date lives in the Keychain, where the owner of the machine can reach it.
