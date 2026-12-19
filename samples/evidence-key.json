@@ -1,0 +1,14 @@
+{
+  "format": "signata-evidence-key/1",
+  "warning": "A sample. Anyone can open what is sealed to this key.",
+  "createdAt": "2026-12-18T09:00:00.000Z",
+  "keyID": "bd0b6d5a3fec9a1896dbc168985a94edac3fbb34635ea9ce3a1f12f1bc6adb1a",
+  "organization": "Sample",
+  "privateKey": {
+    "crv": "P-256",
+    "d": "bJs_aaetZ-SJmHNqWGjzhLtMxp2tujctuwkl3rTkK-A",
+    "kty": "EC",
+    "x": "Y98yzfyljtfGhSuPeBBxmjst1u_uFhHnhh1osQEEtMI",
+    "y": "rOBy6sK5I-H1J_-6ZZ_IE7DG1cPLXdXK-3dwUQByiXA"
+  }
+}

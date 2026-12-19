@@ -1,11 +1,11 @@
 # Signata Event Log Format
 
-**Version 2.8. Status: stable as of 2026-12-18.**
+**Version 2.9. Status: draft.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
 about `seq`, `prev`, or how a line is hashed. A verifier written against
-version 1 verifies a version 2.8 log correctly and reports the same verdict
+version 1 verifies a version 2.9 log correctly and reports the same verdict
 about its integrity. See [Versioning](#versioning).
 
 This document specifies Signata's tamper-evident event log completely enough
@@ -184,15 +184,17 @@ re-baselined at launch rather than compared against the last run. Absence
 is not evidence.
 
 **What happened to the evidence Signata captured.** Added in version 2.6.
-Evidence Mode writes camera photographs and screenshots to disk; these two
-kinds are how the chain records that it did, and that one was later removed:
+Evidence Mode writes camera photographs and screenshots to disk; these
+kinds are how the chain records that it did, that one was later removed, and that
+a copy was sent to the organization that manages the Mac:
 
 | `kind` | Meaning |
 | --- | --- |
 | `evidenceCaptured` | An evidence file was written, and this is the fingerprint of its bytes |
 | `evidenceDeleted` | An evidence file was deleted, and this is what deleted it |
+| `evidenceUploaded` | A sealed copy reached the organization that manages this Mac. Added in version 2.9 |
 
-Both are ordinary chained entries. Their `detail` vocabulary is in
+All are ordinary chained entries. Their `detail` vocabulary is in
 [Evidence in the chain](#evidence-in-the-chain) below, along with the rule
 that a digest this log claims for itself is a claim rather than a check
 anyone can re-perform.
@@ -225,10 +227,10 @@ optional and every member is a string.
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-six setting identifiers below, or one of the five protected actions |
+| `setting` | On `settingChanged`, the setting that changed; on `authorizationChallenged`, the action that was guarded | the twenty-seven setting identifiers below, or one of the five protected actions |
 | `from` | Previous value | `on`, `off`, a number as a string, or a named mode |
 | `to` | New value | `on`, `off`, a number as a string, a named mode, `reconfigured`, or one of `trial`/`licensed`/`expired` |
-| `cause` | What caused a state change; on `evidenceDeleted`, what deleted the file | `user`, `schedule`, `sleep`, `entitlement`, `remote`, `launch`, `organization`, `retention`, `cap` |
+| `cause` | What caused a state change; on `evidenceDeleted`, what deleted the file; on `evidenceUploaded`, who it was sent for | `user`, `schedule`, `sleep`, `entitlement`, `remote`, `launch`, `organization`, `retention`, `cap` |
 | `sessionID` | Ties a session start to its end; on `logWriteFailed`, names the earlier run the entry is about and ties nothing | opaque string, unique per run |
 | `outcome` | Result of an attempted action | `clean`, `unclean`, `incomplete`, `unknown`, `unreadable`, `unwritable`; on `authorizationChallenged` only — `requested`, `granted`, `refused`, `unavailable`; or — on `remoteCommand` only — `accepted`, `refused` |
 | `failureCount` | On `logWriteFailed`, how many writes reported failure in the run it names | a decimal string |
@@ -242,7 +244,7 @@ optional and every member is a string.
 | `keyID` | Identifies the signing key involved — names it, is not it | 16-character lowercase hex |
 | `coversSeq` | The `seq` of the chain entry a signed head's signature covers | decimal string |
 | `publicKey` | The public key a `signingKeyIntroduced` entry records | DER-encoded (X.509 SubjectPublicKeyInfo), lowercase hex |
-| `evidenceID` | On `evidenceCaptured` and `evidenceDeleted`, which evidence item the entry is about | UUID string |
+| `evidenceID` | On `evidenceCaptured`, `evidenceDeleted` and `evidenceUploaded`, which evidence item the entry is about | UUID string |
 | `evidenceKind` | On `evidenceCaptured`, what was captured | `cameraPhoto` or `screenshot` |
 | `evidenceDigest` | On `evidenceCaptured`, SHA-256 of the captured file's bytes as written | 64-character lowercase hex |
 | `eventID` | On `evidenceCaptured`, the `id` of the entry whose event triggered the capture; absent when none did | UUID string |
@@ -291,7 +293,7 @@ example — an implementer has nowhere else to enumerate it from. A
 | Evidence cadence | `evidence.intervalCaptureCadence` |
 | Delivery channels | `delivery.telegram`, `delivery.webhook` |
 | App behaviour | `setting.autoArmOnSleep`, `setting.alertOnMaintenanceWake`, `setting.armAtLaunch` |
-| Organization | `organization.reporting` |
+| Organization | `organization.reporting`, `organization.evidenceUpload` |
 | Authentication | `setting.requiresAuthorizationToStop` |
 | Rules | `rules.allowlist`, `rules.schedule`, `rules.alertRouting` |
 | Remote commands | `setting.remoteCommands`, `setting.remoteDisarm`, `remote.pairing` |
@@ -347,7 +349,7 @@ for cosmetic preferences:
 
 **`setting` means different things on different kinds, and `kind` is what
 disambiguates.** A `settingChanged` entry's `setting` is one of the
-twenty-six identifiers above. An `authorizationChallenged` entry's `setting`
+twenty-seven identifiers above. An `authorizationChallenged` entry's `setting`
 is one of the five protected actions below. A `remoteCommand` entry carries no
 `setting` at all. The vocabularies do not overlap, but a verifier should key
 off `kind` rather than off the token's shape.
@@ -434,7 +436,8 @@ there is no switch for it in the app.
 ### `cause: organization`
 
 Added in version 2.8. Someone signed in to the organization's dashboard acted on
-this Mac. It appears on two kinds:
+this Mac, or Signata did something for that organization. It appears on three
+kinds:
 
 - **`armed`.** They asked this Mac to arm. `organization` never appears on
   `disarmed`: the dashboard has no way to disarm a Mac.
@@ -443,6 +446,8 @@ this Mac. It appears on two kinds:
   differ from what the person at the Mac had chosen. The dashboard can only make
   a setting stricter, so an entry that loosens one records a policy being
   relaxed or withdrawn, and the value going back to what it was without it.
+- **`evidenceUploaded`**, always, since version 2.9. See
+  [Copies sent to an organization](#copies-sent-to-an-organization).
 
 The entry does not name the person or the organization. The dashboard keeps its
 own record of who did what.
@@ -954,9 +959,16 @@ members, or four when an event triggered the capture:
 | `evidenceID` | The item that was deleted, naming what its `evidenceCaptured` entry named. |
 | `cause` | What deleted it — `retention`, `cap` or `user`. |
 
-No other `detail` member is ever present on either kind. In particular there
-is no `from`, no `to`, no `sessionID` and no `outcome`: neither entry
-describes a before-and-after pair, and neither reports an attempt that could
+`evidenceUploaded`, added in version 2.9, carries the same two:
+
+| Field | Meaning |
+| --- | --- |
+| `evidenceID` | The item that was sent, naming what its `evidenceCaptured` entry named. |
+| `cause` | Always `organization`. |
+
+No other `detail` member is ever present on any of them. In particular there
+is no `from`, no `to`, no `sessionID` and no `outcome`: none of them
+describes a before-and-after pair, and none reports an attempt that could
 have ended another way.
 
 `summary` is human-readable and carries the same facts in prose — an
@@ -1059,6 +1071,28 @@ now rather than to what was captured — which is the operation
 format exists to detect. Evidence captured before version 2.6 therefore has no
 `evidenceCaptured` entry and never will: it is unchained evidence, exactly as
 pre-chain entries are unchained history, and it is not failed evidence.
+
+### Copies sent to an organization
+
+Added in version 2.9. An organization can have the Macs it manages send it sealed
+copies of photographs and screenshots. `organization.evidenceUpload` is `on` from
+the moment that starts and `off` when it stops. Each copy then gets one
+`evidenceUploaded` entry, written after the organization's service confirmed it.
+
+- **Only captures an event triggered are sent.** An `evidenceUploaded` entry whose
+  item has an `evidenceCaptured` entry with no `eventID` is not something Signata
+  writes.
+- **It says a copy left, not that anyone opened it.** The dashboard keeps its own
+  record of who opened what.
+- **The file on the Mac is unaffected.** A later `evidenceDeleted` entry is about
+  that file and says nothing about the copy.
+- **The same item can have two.** If Signata stops between sending a copy and
+  remembering that it did, it sends it again and records it again.
+- **Best effort**, like the entries below: the absence of one is no evidence that
+  nothing was sent.
+
+How a copy is sealed, and how to open one without Signata or the dashboard, is in
+[`evidence-format.md`](evidence-format.md).
 
 ### Capture and deletion entries are best effort
 
@@ -1843,6 +1877,17 @@ Checking a signed head's cryptography is a separate tool,
 Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
+
+**Version 2.9 (draft).** One new `kind`, `evidenceUploaded`, carrying the existing
+`evidenceID` and `cause` members, and one new `settingChanged` identifier,
+`organization.evidenceUpload`, taking the closed set from twenty-six to
+twenty-seven. `cause: organization` now appears on a third kind. See
+[Copies sent to an organization](#copies-sent-to-an-organization). No new
+`detail` member.
+
+Nothing about `seq`, `prev`, hashing or the chain verification algorithm
+changed, and the reference verifier is unmodified.
+`samples/evidence-uploaded.jsonl` is the proof, and `./test-samples.sh` pins it.
 
 **Version 2.8 (2026-12-18).** One new `cause` token, `organization`, on `armed` and
 `settingChanged`, and two new `settingChanged` identifiers,

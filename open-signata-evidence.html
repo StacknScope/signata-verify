@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Nothing on this page can reach the network. The browser enforces it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Signata evidence</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 46rem; margin: 3rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 0.5rem; }
+  label { display: block; margin: 1.25rem 0 0.25rem; font-weight: 600; }
+  input, button { font: inherit; }
+  button { margin-top: 1.5rem; padding: 0.5rem 1.25rem; }
+  img { display: block; max-width: 100%; margin: 1.5rem 0 1rem; border-radius: 6px; }
+  code { font-family: ui-monospace, monospace; }
+  .bad { color: light-dark(#b3261e, #ffb4ab); font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Open Signata evidence</h1>
+<p>Opens a photo or screenshot downloaded from your Signata dashboard. It works with the network off, and nothing you choose here leaves this computer.</p>
+<form>
+  <label for="key">Recovery file</label>
+  <input id="key" type="file" accept=".json,application/json" required>
+  <label for="sealed">Downloaded image (.sealed)</label>
+  <input id="sealed" type="file" required>
+  <div><button>Open</button></div>
+</form>
+<output aria-live="polite"></output>
+
+<script type="module">
+// What follows, up to the end marker, is evidence-crypto.js from the dashboard,
+// unchanged. docs/evidence-format.md describes it.
+// BEGIN evidence-crypto.js
+/**
+ * Makes the evidence key and opens sealed images, in the browser.
+ *
+ * The private half exists in two places: the recovery file the customer keeps,
+ * and this page's memory while an image is open. It is never sent anywhere.
+ *
+ * Sealing is HPKE (RFC 9180) in base mode: DHKEM(P-256, HKDF-SHA256),
+ * HKDF-SHA256, AES-256-GCM. The format is published in signata-verify, with a
+ * page that opens the same files offline.
+ */
+const FORMAT = "signata-evidence-key/1";
+const INFO = "signata-evidence:v1";
+const CURVE = { name: "ECDH", namedCurve: "P-256" };
+const PUBLIC_KEY_BYTES = 65;
+const NEWLINE = 10;
+
+const { subtle } = crypto;
+const utf8 = (text) => new TextEncoder().encode(text);
+
+function join(...parts) {
+  const bytes = parts.map((part) => (typeof part === "string" ? utf8(part) : part));
+  const whole = new Uint8Array(bytes.reduce((size, part) => size + part.length, 0));
+  let offset = 0;
+  for (const part of bytes) {
+    whole.set(part, offset);
+    offset += part.length;
+  }
+  return whole;
+}
+
+export async function sha256(bytes) {
+  return Array.from(new Uint8Array(await subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const toBase64url = (bytes) =>
+  btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const fromBase64url = (text) =>
+  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (character) => character.charCodeAt(0));
+
+// MARK: The key
+
+export async function makeKey(organization) {
+  const pair = await subtle.generateKey(CURVE, true, ["deriveBits"]);
+  const publicKey = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
+  const { kty, crv, x, y, d } = await subtle.exportKey("jwk", pair.privateKey);
+  return {
+    publicKey: toBase64url(publicKey),
+    recoveryFile: JSON.stringify({
+      format: FORMAT,
+      warning: "Anyone with this file can open your company's evidence images. If you lose it, nobody can, including StacknScope.",
+      organization,
+      createdAt: new Date().toISOString(),
+      keyID: await sha256(publicKey),
+      privateKey: { kty, crv, x, y, d },
+    }, null, 2),
+  };
+}
+
+export class NotARecoveryFile extends Error {}
+
+/** The fingerprint is worked out again here, so an edited file cannot claim another key's. */
+export async function readRecoveryFile(text) {
+  try {
+    const file = JSON.parse(text);
+    if (file.format !== FORMAT) throw new Error();
+    const { kty, crv, x, y, d } = file.privateKey;
+    const key = await subtle.importKey("jwk", { kty, crv, x, y, d }, CURVE, false, ["deriveBits"]);
+    const publicKey = join(Uint8Array.of(4), fromBase64url(x), fromBase64url(y));
+    return { key, publicKey, keyID: await sha256(publicKey) };
+  } catch {
+    throw new NotARecoveryFile("That is not a Signata recovery file.");
+  }
+}
+
+// MARK: Opening
+
+const KEM = join("KEM", Uint8Array.of(0, 0x10));
+const SUITE = join("HPKE", Uint8Array.of(0, 0x10, 0, 1, 0, 2));
+/** HMAC pads a short key with zeros, so this is the same as no salt. */
+const NO_SALT = new Uint8Array(32);
+
+async function hmac(key, data) {
+  const imported = await subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await subtle.sign("HMAC", imported, data));
+}
+const extract = (suite, salt, label, input) => hmac(salt, join("HPKE-v1", suite, label, input));
+/** One block is enough: nothing here is longer than 32 bytes. */
+const expand = async (suite, secret, label, info, length) =>
+  (await hmac(secret, join(Uint8Array.of(0, length), "HPKE-v1", suite, label, info, Uint8Array.of(1)))).slice(0, length);
+
+/** Both ends work these out for themselves. `shared` is what only they can know. */
+export async function contentKeys(shared, encapsulated, publicKey) {
+  const secret = await expand(KEM, await extract(KEM, NO_SALT, "eae_prk", shared), "shared_secret", join(encapsulated, publicKey), 32);
+
+  const context = join(
+    Uint8Array.of(0),
+    await extract(SUITE, NO_SALT, "psk_id_hash", ""),
+    await extract(SUITE, NO_SALT, "info_hash", INFO),
+  );
+  const schedule = await extract(SUITE, secret, "secret", "");
+  return { key: await expand(SUITE, schedule, "key", context, 32), iv: await expand(SUITE, schedule, "base_nonce", context, 12) };
+}
+
+async function unseal(sealed, recovered) {
+  const encapsulated = sealed.slice(0, PUBLIC_KEY_BYTES);
+  const sender = await subtle.importKey("raw", encapsulated, CURVE, false, []);
+  const shared = new Uint8Array(await subtle.deriveBits({ name: "ECDH", public: sender }, recovered.key, 256));
+  const { key, iv } = await contentKeys(shared, encapsulated, recovered.publicKey);
+  const contentKey = await subtle.importKey("raw", key, "AES-GCM", false, ["decrypt"]);
+  return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv }, contentKey, sealed.subarray(PUBLIC_KEY_BYTES)));
+}
+
+export class CannotOpen extends Error {}
+
+/**
+ * The image, and whether it is the one the Mac captured.
+ *
+ * The Mac seals its own log entry in with the image. `entryHash` is what the
+ * service was told about that entry when it happened, or null if it never was.
+ */
+export async function openEvidence(sealed, recovered, entryHash) {
+  let plain;
+  try {
+    plain = await unseal(sealed, recovered);
+  } catch {
+    throw new CannotOpen("This recovery file does not open this image, or the image was damaged.");
+  }
+  const end = plain.indexOf(NEWLINE);
+  const line = plain.slice(0, end);
+  const image = plain.slice(end + 1);
+  let entry;
+  try {
+    entry = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line));
+  } catch {
+    throw new CannotOpen("The file opened, but it does not hold an image from Signata.");
+  }
+  const { detail } = entry;
+  const hash = await sha256(line);
+  return {
+    image,
+    entry: { seq: entry.seq, at: entry.occurredAt, hash },
+    type: detail?.evidenceKind === "screenshot" ? "image/png" : "image/jpeg",
+    isUnchanged: detail?.evidenceDigest === await sha256(image),
+    isInLog: entryHash === null ? null : entryHash === hash,
+  };
+}
+// END evidence-crypto.js
+
+const output = document.querySelector("output");
+const line = (text, isBad) => {
+  const paragraph = document.createElement("p");
+  paragraph.textContent = text;
+  if (isBad) paragraph.className = "bad";
+  return paragraph;
+};
+
+document.querySelector("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  output.replaceChildren();
+  const [key, sealed] = ["key", "sealed"].map((id) => document.getElementById(id).files[0]);
+  try {
+    if (!crypto.subtle) throw new Error("this browser does not allow decryption on a page opened from disk. Try another browser.");
+    const recovered = await readRecoveryFile(await key.text());
+    const { image, type, isUnchanged, entry } = await openEvidence(new Uint8Array(await sealed.arrayBuffer()), recovered, null);
+    const picture = new Image();
+    picture.src = URL.createObjectURL(new Blob([image], { type }));
+    picture.alt = "The opened image";
+    const save = document.createElement("a");
+    save.href = picture.src;
+    save.download = sealed.name.replace(/\.sealed$/, "") + (type === "image/png" ? ".png" : ".jpg");
+    save.textContent = "Save image";
+    output.replaceChildren(
+      picture,
+      isUnchanged
+        ? line("This is the image the Mac says it captured.")
+        : line("This is not the image the Mac says it captured. It was changed before it was sealed.", true),
+      line(`Log entry ${entry.seq}, ${entry.at}. Fingerprint: ${entry.hash.slice(0, 16).match(/.{4}/g).join(" ")}`),
+      line("Compare the entry number and fingerprint with the ones beside this image in the dashboard. If they match, the Mac reported this capture to the dashboard before it sent the image."),
+      save,
+    );
+  } catch (error) {
+    const isExpected = error instanceof NotARecoveryFile || error instanceof CannotOpen;
+    output.replaceChildren(line(isExpected ? error.message : `This could not be opened: ${error.message}`, true));
+  }
+});
+</script>
+</body>
+</html>

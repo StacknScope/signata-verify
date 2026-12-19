@@ -75,6 +75,9 @@ check launch-armed.jsonl       0 "Chain intact: 5 entries verified (1-5)"
 # Format 2.8's `organization` cause, on `armed` and on `settingChanged`.
 check organization.jsonl       0 "Chain intact: 5 entries verified (1-5)"
 
+# Format 2.9's `evidenceUploaded`, another kind this verifier has never heard of.
+check evidence-uploaded.jsonl  0 "Chain intact: 7 entries verified (1-7)"
+
 # The hash chain here is fully intact -- every prev matches. What's wrong is
 # structural, not cryptographic: the chainHeadSigned entry names a keyID no
 # signingKeyIntroduced entry ever introduced. Checkable with no OpenSSL and

@@ -24,6 +24,18 @@ codes for the same four things — a finding is `1`, an unreadable bundle is `2`
 and a refusal to run is `3` — so a caller that already reads one of these
 tools reads all of them the same way.
 
+## Unreleased — format 2.9, and opening sealed evidence
+
+**No existing tool changed.** [`docs/event-log-format.md`](docs/event-log-format.md)
+moves to 2.9 and gains the kind `evidenceUploaded` and the `settingChanged`
+identifier `organization.evidenceUpload`, for a Mac that sends its organization
+sealed copies of photographs and screenshots. `samples/evidence-uploaded.jsonl`
+carries them and the unmodified verifier reports the chain intact.
+
+**`open-signata-evidence.html` is new.** It opens one of those copies in a browser,
+offline, with the organization's recovery file. The format is in
+[`docs/evidence-format.md`](docs/evidence-format.md).
+
 ## 2026-12-18 — format 2.8: an organization's dashboard
 
 **No tool changed.** [`docs/event-log-format.md`](docs/event-log-format.md)
