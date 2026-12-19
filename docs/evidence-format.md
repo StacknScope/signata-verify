@@ -1,6 +1,6 @@
 # Signata Sealed Evidence Format
 
-**Version 1. Status: draft.**
+**Version 1. Status: stable as of 2026-12-18.**
 
 An organization can have its Macs send it copies of the photographs and
 screenshots Signata took. Each copy is sealed on the Mac to a key only the
