@@ -24,12 +24,12 @@ codes for the same four things — a finding is `1`, an unreadable bundle is `2`
 and a refusal to run is `3` — so a caller that already reads one of these
 tools reads all of them the same way.
 
-## Unreleased — format 2.8 (draft): an organization's dashboard
+## 2026-12-18 — format 2.8: an organization's dashboard
 
 **No tool changed.** [`docs/event-log-format.md`](docs/event-log-format.md)
-gains the `cause` token `organization`, for a Mac armed or configured from its
-organization's dashboard, and the `settingChanged` identifiers
-`setting.armAtLaunch` and `organization.reporting`.
+moves to 2.8 and gains the `cause` token `organization`, for a Mac armed or
+configured from its organization's dashboard, and the `settingChanged`
+identifiers `setting.armAtLaunch` and `organization.reporting`.
 `samples/organization.jsonl` carries them and the unmodified verifier reports
 the chain intact.
 

@@ -1,6 +1,6 @@
 # Signata Event Log Format
 
-**Version 2.8. Status: draft. No released build of Signata writes what 2.8 adds.**
+**Version 2.8. Status: stable as of 2026-12-18.**
 
 Each version in the 2.x line is additive over the one before it: each names
 further `kind` values and optional fields, and none of them change anything
@@ -1844,7 +1844,7 @@ Changes that alter how `prev` is computed, or the meaning of `seq`, require a
 new version of this document and a verifier that handles both. Adding optional
 fields does not, because verifiers ignore unknown fields.
 
-**Version 2.8 (draft).** One new `cause` token, `organization`, on `armed` and
+**Version 2.8 (2026-12-18).** One new `cause` token, `organization`, on `armed` and
 `settingChanged`, and two new `settingChanged` identifiers,
 `setting.armAtLaunch` and `organization.reporting`, taking the closed set from
 twenty-four to twenty-six. `cause` had not appeared on `settingChanged` before.
